@@ -1,5 +1,4 @@
 import uuid
-import os
 import json
 import logging
 
@@ -12,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 from db.database import get_db
 from models.project import ProjectVideo
+from utils.config import settings
 
 router = APIRouter(prefix="/script", tags=["script"])
 
@@ -21,7 +21,7 @@ class ScriptRequest(BaseModel):
     target_audience: str = ""
     tone: str = "engaging"
     duration_seconds: int = 60
-    hook_variants: int = 3
+    hook_variants: int = 1
 
 
 class ScriptOut(BaseModel):
@@ -62,19 +62,33 @@ async def generate_script(
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
 
-    gcp_project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-    openai_key = os.getenv("OPENAI_API_KEY", "")
+    body.hook_variants = 1  # always generate exactly one best hook
 
-    try:
-        if gcp_project:
+    gcp_project = settings.GOOGLE_CLOUD_PROJECT
+    openai_key = settings.OPENAI_API_KEY
+
+    script = None
+    errors: list[str] = []
+
+    if gcp_project:
+        try:
             script = await _generate_with_gemini(body)
-        elif openai_key:
+        except Exception as e:
+            logger.warning("Gemini failed, falling back to GPT: %s", e)
+            errors.append(f"Gemini: {e}")
+
+    if script is None and openai_key:
+        try:
             script = await _generate_with_gpt(body, openai_key)
-        else:
-            script = STUB_SCRIPT
-    except Exception as e:
-        logger.error("Script generation failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=502, detail=f"Script generation failed: {e}")
+        except Exception as e:
+            logger.error("GPT failed: %s", e, exc_info=True)
+            errors.append(f"GPT: {e}")
+
+    if script is None:
+        raise HTTPException(
+            status_code=502,
+            detail=f"All AI providers failed: {'; '.join(errors) or 'no providers configured'}",
+        )
 
     # Store render_spec with script data
     video.render_spec = {
@@ -86,23 +100,75 @@ async def generate_script(
     return script
 
 
+class StoryBeatIn(BaseModel):
+    beat: str
+    text: str
+    visual: str
+    duration: int
+
+
+class StoryboardImagesRequest(BaseModel):
+    beats: list[StoryBeatIn]
+
+
+@router.post("/{video_id}/storyboard-images")
+async def generate_storyboard_images(
+    video_id: uuid.UUID,
+    body: StoryboardImagesRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    import asyncio
+    from services.broll_generator import generate_broll_for_opportunity
+
+    result = await db.execute(select(ProjectVideo).where(ProjectVideo.id == video_id))
+    video = result.scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    async def gen_one(beat: StoryBeatIn) -> str | None:
+        try:
+            prompt = (
+                f"Vertical 9:16 cinematic video frame for a short-form social video. "
+                f"Shot: {beat.visual}. "
+                f'On-screen moment: "{beat.text}". '
+                f"High quality, photorealistic, dramatic lighting."
+            )
+            return await generate_broll_for_opportunity(prompt=prompt, bible_ctx={})
+        except Exception as e:
+            logger.warning("Storyboard image gen failed for beat '%s': %s", beat.beat, e)
+            return None
+
+    image_urls = list(await asyncio.gather(*[gen_one(b) for b in body.beats]))
+
+    video.render_spec = {
+        **(video.render_spec or {}),
+        "storyboard_images": image_urls,
+    }
+    await db.commit()
+
+    return {"image_urls": image_urls}
+
+
 def _build_script_prompt(req: ScriptRequest) -> str:
-    return f"""You are a short-form video script writer. Create a compelling script for this idea.
+    return f"""You are a short-form video script writer specialising in high-retention social content.
+
+First, analyse the concept and audience to decide: what narrative angle, emotional hook, and story structure will perform best? Consider platform psychology, scroll-stopping opening patterns, and what genuinely resonates with this audience.
+
+Then, using that analysis, write one polished script.
 
 Idea: {req.idea}
 Target audience: {req.target_audience or "general"}
 Tone: {req.tone}
 Duration: {req.duration_seconds} seconds
-Hook variants needed: {req.hook_variants}
 
-Return ONLY valid JSON matching this schema:
+Return ONLY valid JSON:
 {{
-  "hook_variants": ["hook 1", "hook 2", "hook 3"],
+  "hook_variants": ["single best opening line — the hook that will stop the scroll"],
   "body": "main script body text",
   "cta": "call to action text",
-  "full_script": "complete formatted script",
+  "full_script": "complete script starting with the hook, then body, then CTA — ready to read aloud",
   "storyboard": [
-    {{"beat": "hook|problem|solution|proof|cta", "text": "spoken text", "visual": "visual description", "duration": 5}}
+    {{"beat": "hook|problem|solution|proof|cta", "text": "spoken text for this beat", "visual": "specific visual direction", "duration": 5}}
   ]
 }}"""
 

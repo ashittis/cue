@@ -42,7 +42,7 @@ const CAPTION_STYLES = [
 ] as const;
 
 export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }: Props) {
-  // Step 1 inputs
+  // Step 1 — inputs
   const [idea, setIdea] = useState("");
   const [audience, setAudience] = useState("");
   const [tone, setTone] = useState("engaging");
@@ -50,15 +50,19 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState("");
 
-  // Step state
+  // Flow state
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [script, setScript] = useState<ScriptResult | null>(null);
 
-  // Step 2
+  // Step 2 — editable script
   const [editedScript, setEditedScript] = useState("");
-  const [selectedHook, setSelectedHook] = useState(0);
 
-  // Step 3 production
+  // Step 3 — editable storyboard beats + generated images
+  const [editedBeats, setEditedBeats] = useState<StoryBeat[]>([]);
+  const [beatImages, setBeatImages] = useState<(string | null)[]>([]);
+  const [generatingImages, setGeneratingImages] = useState(false);
+
+  // Step 3 — production
   const [platform, setPlatform] = useState<string>("instagram_reels");
   const [captionStyle, setCaptionStyle] = useState<string>("karaoke");
   const [producing, setProducing] = useState(false);
@@ -76,11 +80,10 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
         target_audience: audience,
         tone,
         duration_seconds: duration,
-        hook_variants: 3,
       });
       setScript(result);
       setEditedScript(result.full_script);
-      setSelectedHook(0);
+      setEditedBeats(result.storyboard.map((b) => ({ ...b })));
       setRenderStarted(false);
       setProduceError("");
       onScriptGenerated?.(result);
@@ -89,6 +92,25 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
       setGenerateError(e instanceof Error ? e.message : "Generation failed");
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function goToStoryboard() {
+    if (!script) return;
+    setGeneratingImages(true);
+    setBeatImages(editedBeats.map(() => null));
+    setStep(3);
+    try {
+      const res = await api.post<{ image_urls: (string | null)[] }>(
+        `/api/script/${videoId}/storyboard-images`,
+        { beats: editedBeats },
+      );
+      setBeatImages(res.image_urls);
+    } catch (e) {
+      // images are optional — storyboard still usable without them
+      console.warn("Storyboard image generation failed", e);
+    } finally {
+      setGeneratingImages(false);
     }
   }
 
@@ -106,6 +128,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
       });
       if (!ttsRes.ok) throw new Error(`TTS failed: ${ttsRes.statusText}`);
       const { audio_url } = await ttsRes.json();
+      if (!audio_url) throw new Error("Voiceover not available — add ELEVENLABS_API_KEY to backend .env");
       const voiceUrl = audio_url.startsWith("/") ? `${BASE}${audio_url}` : audio_url;
 
       setProduceStep("Rendering clip…");
@@ -128,12 +151,27 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
     }
   }
 
+  function updateBeat(i: number, text: string) {
+    setEditedBeats((prev) => prev.map((b, idx) => idx === i ? { ...b, text } : b));
+  }
+
+  function reset() {
+    setScript(null);
+    setStep(1);
+    setRenderStarted(false);
+    setProduceError("");
+    setEditedScript("");
+    setEditedBeats([]);
+    setBeatImages([]);
+    setGeneratingImages(false);
+  }
+
   // ── Step indicator ──────────────────────────────────────────────────────────
   function StepIndicator() {
-    const steps = ["Idea", "Script", "Storyboard"];
+    const labels = ["Input", "Script", "Storyboard"];
     return (
-      <div style={{ display: "flex", alignItems: "center", gap: 0, marginBottom: 16 }}>
-        {steps.map((label, i) => {
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
+        {labels.map((label, i) => {
           const n = (i + 1) as 1 | 2 | 3;
           const active = step === n;
           const done = step > n;
@@ -141,20 +179,19 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
             <div key={label} style={{ display: "flex", alignItems: "center" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                 <div style={{
-                  width: 18, height: 18, borderRadius: "50%",
+                  width: 18, height: 18, borderRadius: "50%", flexShrink: 0,
                   background: active ? "var(--accent-violet)" : done ? "var(--accent-teal)" : "var(--border-subtle)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                   fontSize: 9, fontWeight: 700, color: active || done ? "#fff" : "var(--text-muted)",
-                  flexShrink: 0,
                 }}>
                   {done ? "✓" : n}
                 </div>
-                <span style={{ fontSize: 10, color: active ? "var(--text-primary)" : "var(--text-muted)", fontWeight: active ? 600 : 400 }}>
+                <span style={{ fontSize: 10, fontWeight: active ? 600 : 400, color: active ? "var(--text-primary)" : "var(--text-muted)" }}>
                   {label}
                 </span>
               </div>
-              {i < steps.length - 1 && (
-                <div style={{ width: 20, height: 1, background: "var(--border-subtle)", margin: "0 6px" }} />
+              {i < labels.length - 1 && (
+                <div style={{ width: 18, height: 1, background: "var(--border-subtle)", margin: "0 6px" }} />
               )}
             </div>
           );
@@ -166,7 +203,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
   // ── Step 1: Idea form ───────────────────────────────────────────────────────
   if (step === 1) {
     return (
-      <div style={{ padding: "20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
+      <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <SparkleIcon size={14} style={{ color: "var(--accent-violet)" }} />
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>Script Generator</span>
@@ -197,17 +234,13 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
           <label style={labelStyle}>Tone</label>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {TONES.map((t) => (
-              <button
-                key={t}
-                onClick={() => setTone(t)}
-                style={{
-                  padding: "4px 12px", borderRadius: 5, fontSize: 11,
-                  background: tone === t ? "var(--accent-violet)" : "var(--elevated)",
-                  border: `1px solid ${tone === t ? "var(--accent-violet)" : "var(--border-subtle)"}`,
-                  color: tone === t ? "#fff" : "var(--text-muted)",
-                  cursor: "pointer", textTransform: "capitalize",
-                }}
-              >
+              <button key={t} onClick={() => setTone(t)} style={{
+                padding: "4px 12px", borderRadius: 5, fontSize: 11,
+                background: tone === t ? "var(--accent-violet)" : "var(--elevated)",
+                border: `1px solid ${tone === t ? "var(--accent-violet)" : "var(--border-subtle)"}`,
+                color: tone === t ? "#fff" : "var(--text-muted)",
+                cursor: "pointer", textTransform: "capitalize",
+              }}>
                 {t}
               </button>
             ))}
@@ -216,8 +249,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
 
         <div>
           <label style={labelStyle}>Duration: {duration}s</label>
-          <input
-            type="range" min={15} max={180} step={5} value={duration}
+          <input type="range" min={15} max={180} step={5} value={duration}
             onChange={(e) => setDuration(Number(e.target.value))}
             style={{ width: "100%" }}
           />
@@ -228,18 +260,14 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
 
         {generateError && <div style={{ fontSize: 11, color: "var(--destructive)" }}>{generateError}</div>}
 
-        <button
-          onClick={generate}
-          disabled={generating || !idea.trim()}
-          style={{
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            background: generating || !idea.trim() ? "var(--elevated)" : "var(--accent-violet)",
-            border: "none", borderRadius: 7, padding: "10px",
-            fontSize: 13, fontWeight: 600,
-            color: generating || !idea.trim() ? "var(--text-muted)" : "#fff",
-            cursor: generating || !idea.trim() ? "not-allowed" : "pointer",
-          }}
-        >
+        <button onClick={generate} disabled={generating || !idea.trim()} style={{
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          background: generating || !idea.trim() ? "var(--elevated)" : "var(--accent-violet)",
+          border: "none", borderRadius: 7, padding: "10px",
+          fontSize: 13, fontWeight: 600,
+          color: generating || !idea.trim() ? "var(--text-muted)" : "#fff",
+          cursor: generating || !idea.trim() ? "not-allowed" : "pointer",
+        }}>
           <SparkleIcon size={14} style={{ color: generating || !idea.trim() ? "var(--text-muted)" : "#fff" }} />
           {generating ? "Generating…" : "Generate Script"}
         </button>
@@ -247,111 +275,101 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
     );
   }
 
-  // ── Step 2: Script review + hook picker ─────────────────────────────────────
-  if (step === 2 && script) {
+  // ── Step 2: Script review ───────────────────────────────────────────────────
+  if (step === 2) {
     return (
-      <div style={{ padding: "20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
+      <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
         <StepIndicator />
 
         <div>
-          <label style={labelStyle}>Script — edit as needed</label>
+          <label style={labelStyle}>Script — edit as needed before continuing</label>
           <textarea
             value={editedScript}
             onChange={(e) => setEditedScript(e.target.value)}
-            rows={8}
-            style={{ ...inputStyle, resize: "vertical", lineHeight: 1.6 }}
+            rows={10}
+            style={{ ...inputStyle, resize: "vertical", lineHeight: 1.7 }}
           />
         </div>
 
-        <div>
-          <label style={labelStyle}>Hook variants — pick one to open with</label>
-          {script.hook_variants.map((hook, i) => (
-            <div
-              key={i}
-              onClick={() => {
-                setSelectedHook(i);
-                // Replace only the first line of editedScript with the selected hook
-                const lines = editedScript.split("\n");
-                lines[0] = hook;
-                setEditedScript(lines.join("\n"));
-              }}
-              style={{
-                padding: "10px 12px", borderRadius: 8, marginBottom: 8, cursor: "pointer",
-                background: selectedHook === i ? "rgba(77,124,254,0.08)" : "var(--elevated)",
-                border: `1px solid ${selectedHook === i ? "var(--accent-blue)" : "var(--border-subtle)"}`,
-                transition: "all 0.1s",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                <div style={{
-                  width: 18, height: 18, borderRadius: "50%",
-                  background: selectedHook === i ? "var(--accent-blue)" : "var(--border-subtle)",
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  fontSize: 9, fontWeight: 700, color: "#fff", flexShrink: 0,
-                }}>
-                  {i + 1}
-                </div>
-                <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Hook {i + 1}</span>
-              </div>
-              <p style={{ fontSize: 12, color: "var(--text-body)", margin: 0, lineHeight: 1.5 }}>{hook}</p>
-            </div>
-          ))}
-        </div>
-
-        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => setStep(1)} style={ghostBtn}>← Back</button>
           <button
-            onClick={() => setStep(1)}
-            style={{ ...ghostBtn, flex: "0 0 auto" }}
-          >
-            ← Back
-          </button>
-          <button
-            onClick={() => setStep(3)}
+            onClick={goToStoryboard}
+            disabled={!editedScript.trim()}
             style={{
               flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-              background: "var(--accent-violet)", border: "none", borderRadius: 7,
-              padding: "10px", fontSize: 13, fontWeight: 600, color: "#fff", cursor: "pointer",
+              background: !editedScript.trim() ? "var(--elevated)" : "var(--accent-violet)",
+              border: "none", borderRadius: 7, padding: "10px",
+              fontSize: 13, fontWeight: 600,
+              color: !editedScript.trim() ? "var(--text-muted)" : "#fff",
+              cursor: !editedScript.trim() ? "not-allowed" : "pointer",
             }}
           >
-            View Storyboard →
+            Generate Storyboard →
           </button>
         </div>
+
+        <button onClick={reset} style={ghostBtn}>Start over</button>
       </div>
     );
   }
 
   // ── Step 3: Storyboard + Generate Clip ──────────────────────────────────────
-  if (step === 3 && script) {
+  if (step === 3) {
     return (
-      <div style={{ padding: "20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
+      <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
+        <style>{`@keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }`}</style>
         <StepIndicator />
 
         <div>
-          <div style={sectionLabel}>Storyboard</div>
-          {script.storyboard.map((beat, i) => (
+          <div style={sectionLabel}>Storyboard — edit spoken text if needed</div>
+          {editedBeats.map((beat, i) => (
             <div key={i} style={{
-              display: "flex", gap: 10, marginBottom: 8,
-              padding: "10px 12px",
+              marginBottom: 8, padding: "10px 12px",
               background: "var(--elevated)", border: "1px solid var(--border-subtle)", borderRadius: 8,
             }}>
-              <div style={{
-                fontSize: 9, fontWeight: 700, color: "var(--accent-violet)",
-                background: "rgba(123,92,240,0.12)", borderRadius: 4,
-                padding: "2px 7px", height: "fit-content", whiteSpace: "nowrap",
-                textTransform: "uppercase", flexShrink: 0,
-              }}>
-                {beat.beat}
+              {/* Generated storyboard image */}
+              {(generatingImages || beatImages[i]) && (
+                <div style={{ marginBottom: 8, borderRadius: 6, overflow: "hidden", position: "relative", aspectRatio: "9/16", maxHeight: 180, background: "var(--surface)" }}>
+                  {beatImages[i] ? (
+                    <img
+                      src={beatImages[i]!.startsWith("/") ? `${BASE}${beatImages[i]}` : beatImages[i]!}
+                      alt={beat.visual}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                  ) : (
+                    <div style={{
+                      width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center",
+                      background: "linear-gradient(135deg, var(--elevated) 25%, var(--surface) 50%, var(--elevated) 75%)",
+                      backgroundSize: "200% 200%",
+                      animation: "shimmer 1.5s infinite",
+                    }}>
+                      <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Generating…</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 6 }}>
+                <div style={{
+                  fontSize: 9, fontWeight: 700, color: "var(--accent-violet)",
+                  background: "rgba(123,92,240,0.12)", borderRadius: 4,
+                  padding: "2px 7px", whiteSpace: "nowrap", textTransform: "uppercase", flexShrink: 0,
+                }}>
+                  {beat.beat}
+                </div>
+                <div style={{ fontSize: 10, color: "var(--text-muted)", marginLeft: "auto", whiteSpace: "nowrap", flexShrink: 0 }}>
+                  {beat.duration}s
+                </div>
               </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontSize: 12, color: "var(--text-primary)", margin: "0 0 3px", lineHeight: 1.4 }}>
-                  {i === 0 ? script.hook_variants[selectedHook] : beat.text}
-                </p>
-                <p style={{ fontSize: 10, color: "var(--text-muted)", margin: 0, lineHeight: 1.4 }}>
-                  📹 {beat.visual}
-                </p>
-              </div>
-              <div style={{ fontSize: 10, color: "var(--text-muted)", whiteSpace: "nowrap", alignSelf: "flex-start", marginTop: 2 }}>
-                {beat.duration}s
+              <textarea
+                value={beat.text}
+                onChange={(e) => updateBeat(i, e.target.value)}
+                rows={2}
+                style={{ ...inputStyle, fontSize: 12, resize: "none", marginBottom: 5, padding: "5px 8px" }}
+              />
+              <div style={{ fontSize: 10, color: "var(--text-muted)", lineHeight: 1.4 }}>
+                📹 {beat.visual}
               </div>
             </div>
           ))}
@@ -362,17 +380,13 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
           <div style={sectionLabel}>Platform</div>
           <div style={{ display: "flex", gap: 6 }}>
             {PLATFORMS.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setPlatform(p.id)}
-                style={{
-                  flex: 1, padding: "5px 0", fontSize: 11, borderRadius: 5,
-                  border: `1px solid ${platform === p.id ? "var(--accent-blue)60" : "var(--border-subtle)"}`,
-                  background: platform === p.id ? "var(--accent-blue)18" : "transparent",
-                  color: platform === p.id ? "var(--accent-blue)" : "var(--text-muted)",
-                  cursor: "pointer",
-                }}
-              >
+              <button key={p.id} onClick={() => setPlatform(p.id)} style={{
+                flex: 1, padding: "5px 0", fontSize: 11, borderRadius: 5,
+                border: `1px solid ${platform === p.id ? "var(--accent-blue)60" : "var(--border-subtle)"}`,
+                background: platform === p.id ? "var(--accent-blue)18" : "transparent",
+                color: platform === p.id ? "var(--accent-blue)" : "var(--text-muted)",
+                cursor: "pointer",
+              }}>
                 {p.label}
               </button>
             ))}
@@ -384,17 +398,13 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
           <div style={sectionLabel}>Captions</div>
           <div style={{ display: "flex", gap: 6 }}>
             {CAPTION_STYLES.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => setCaptionStyle(c.id)}
-                style={{
-                  flex: 1, padding: "5px 0", fontSize: 11, borderRadius: 5,
-                  border: `1px solid ${captionStyle === c.id ? "var(--accent-violet)60" : "var(--border-subtle)"}`,
-                  background: captionStyle === c.id ? "var(--accent-violet)18" : "transparent",
-                  color: captionStyle === c.id ? "var(--accent-violet)" : "var(--text-muted)",
-                  cursor: "pointer",
-                }}
-              >
+              <button key={c.id} onClick={() => setCaptionStyle(c.id)} style={{
+                flex: 1, padding: "5px 0", fontSize: 11, borderRadius: 5,
+                border: `1px solid ${captionStyle === c.id ? "var(--accent-violet)60" : "var(--border-subtle)"}`,
+                background: captionStyle === c.id ? "var(--accent-violet)18" : "transparent",
+                color: captionStyle === c.id ? "var(--accent-violet)" : "var(--text-muted)",
+                cursor: "pointer",
+              }}>
                 {c.label}
               </button>
             ))}
@@ -415,11 +425,8 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
           </div>
         )}
 
-        {/* Actions */}
         <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => setStep(2)} style={{ ...ghostBtn, flex: "0 0 auto" }}>
-            ← Back
-          </button>
+          <button onClick={() => setStep(2)} style={{ ...ghostBtn, flexShrink: 0 }}>← Back</button>
           <button
             onClick={produce}
             disabled={producing || renderStarted}
@@ -437,12 +444,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
           </button>
         </div>
 
-        <button
-          onClick={() => { setScript(null); setStep(1); setRenderStarted(false); setProduceError(""); }}
-          style={ghostBtn}
-        >
-          Start over
-        </button>
+        <button onClick={reset} style={ghostBtn}>Start over</button>
       </div>
     );
   }

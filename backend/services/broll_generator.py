@@ -11,6 +11,8 @@ import logging
 import os
 import uuid
 
+from utils.config import settings
+
 logger = logging.getLogger(__name__)
 
 STUB_IMAGE = "https://placehold.co/1080x1920/111118/4D7CFE?text=B-Roll+Stub"
@@ -30,8 +32,8 @@ async def generate_broll_for_opportunity(
         reference_image_paths: Unused — kept for API compat. Consistency is
             enforced via Face Authority text blocks in the prompt.
     """
-    gcp_project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-    openai_key = os.getenv("OPENAI_API_KEY", "")
+    gcp_project = settings.GOOGLE_CLOUD_PROJECT
+    openai_key = settings.OPENAI_API_KEY
 
     if gcp_project:
         return await _generate_imagen(prompt)
@@ -48,9 +50,16 @@ async def _generate_imagen(prompt: str) -> str:
         from google import genai
         from google.genai import types
         import aiofiles
-        from utils.config import settings
 
-        client = genai.Client()
+        location = settings.GOOGLE_CLOUD_LOCATION or "us-central1"
+        if location == "global":
+            location = "us-central1"
+
+        client = genai.Client(
+            vertexai=True,
+            project=settings.GOOGLE_CLOUD_PROJECT,
+            location=location,
+        )
         response = await asyncio.to_thread(
             client.models.generate_images,
             model="imagen-3.0-generate-001",
@@ -70,9 +79,8 @@ async def _generate_imagen(prompt: str) -> str:
 
     except Exception as e:
         logger.warning("[broll_gen] Imagen 3 failed: %s", e)
-        openai_key = os.getenv("OPENAI_API_KEY", "")
-        if openai_key:
-            return await _generate_image_openai(prompt, openai_key)
+        if settings.OPENAI_API_KEY:
+            return await _generate_image_openai(prompt, settings.OPENAI_API_KEY)
         return f"{STUB_IMAGE}&error={str(e)[:50]}"
 
 
@@ -88,18 +96,20 @@ async def _generate_image_openai(prompt: str, api_key: str) -> str:
             model="gpt-image-1",
             prompt=prompt[:4000],
             n=1,
-            size="1024x1792",
+            size="1024x1536",  # portrait — valid for gpt-image-1
         )
         img_data = response.data[0]
-        if getattr(img_data, "b64_json", None):
+        b64 = getattr(img_data, "b64_json", None)
+        if b64:
             filename = f"broll_{uuid.uuid4()}.png"
             dest = os.path.join(settings.UPLOAD_DIR, "broll", filename)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             async with aiofiles.open(dest, "wb") as f:
-                await f.write(base64.b64decode(img_data.b64_json))
+                await f.write(base64.b64decode(b64))
             return f"/uploads/broll/{filename}"
-        elif getattr(img_data, "url", None):
-            return img_data.url
+        url = getattr(img_data, "url", None)
+        if url:
+            return url
 
     except Exception as e:
         logger.warning("[broll_gen] OpenAI image gen failed: %s", e)
