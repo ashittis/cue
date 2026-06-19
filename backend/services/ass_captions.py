@@ -47,6 +47,7 @@ def generate_ass(
     words: list,
     caption_style: str = "karaoke",
     output_path: Optional[str] = None,
+    words_per_line: int = _MAX_WORDS_PER_LINE,
 ) -> str:
     """
     Generate an .ass caption file from word-level transcript data.
@@ -55,6 +56,7 @@ def generate_ass(
         words: List of dicts with keys: text, start, end (in seconds)
         caption_style: "karaoke" (word highlight) | "block" (full line)
         output_path: Where to save the .ass file (required)
+        words_per_line: caption density — words per wrapped line (archetype-driven)
 
     Returns:
         Path to the generated .ass file.
@@ -64,15 +66,13 @@ def generate_ass(
     if not output_path:
         raise ValueError("output_path required")
 
+    wpl = max(1, int(words_per_line))
     style_name = "Karaoke" if caption_style == "karaoke" else "Block"
     lines = [_ASS_HEADER]
 
+    chunks = [words[i:i + wpl] for i in range(0, len(words), wpl)]
+
     if caption_style == "karaoke":
-        # Group words into lines of _MAX_WORDS_PER_LINE
-        chunks = [
-            words[i:i + _MAX_WORDS_PER_LINE]
-            for i in range(0, len(words), _MAX_WORDS_PER_LINE)
-        ]
         for chunk in chunks:
             if not chunk:
                 continue
@@ -91,11 +91,7 @@ def generate_ass(
             lines.append(dialogue)
 
     else:
-        # Block style: whole utterance appears at once, no karaoke tags
-        chunks = [
-            words[i:i + _MAX_WORDS_PER_LINE]
-            for i in range(0, len(words), _MAX_WORDS_PER_LINE)
-        ]
+        # Block style: whole line appears at once, no karaoke tags
         for chunk in chunks:
             if not chunk:
                 continue
@@ -114,6 +110,41 @@ def generate_ass(
         f.write(content)
 
     logger.info("[ass_captions] Generated %s: %d lines", output_path, len(lines) - 1)
+    return output_path
+
+
+def generate_ass_blocks(
+    blocks: list,
+    output_path: str,
+    words_per_line: int = 6,
+) -> str:
+    """Block captions for Pipeline A (no word-level transcript): each block is a
+    storyboard beat shown for its [start, end] window. blocks: [{text, start, end}].
+    Used when there are no word timings to drive karaoke."""
+    if not blocks:
+        raise ValueError("No blocks provided")
+    if not output_path:
+        raise ValueError("output_path required")
+
+    wpl = max(1, int(words_per_line))
+    lines = [_ASS_HEADER]
+    for b in blocks:
+        text = (b.get("text") or "").strip()
+        if not text:
+            continue
+        start = float(b.get("start", 0))
+        end = float(b.get("end", start + 1))
+        words = text.split()
+        wrapped = "\\N".join(
+            " ".join(words[i:i + wpl]) for i in range(0, len(words), wpl)
+        )
+        lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Block,,0,0,0,,{wrapped}")
+
+    content = "\n".join(lines)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    with open(output_path, "w", encoding="utf-8-sig") as f:
+        f.write(content)
+    logger.info("[ass_captions] Generated blocks %s: %d lines", output_path, len(lines) - 1)
     return output_path
 
 

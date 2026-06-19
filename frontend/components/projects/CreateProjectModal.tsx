@@ -2,8 +2,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/shared/Modal";
-import { api } from "@/lib/api";
+import { api, updateBrief } from "@/lib/api";
 import { PipelineType } from "@/types/project";
+import { BriefWizard, type BriefDraft } from "@/components/brief/BriefWizard";
 
 interface Props {
   open: boolean;
@@ -29,11 +30,29 @@ const PIPELINE_OPTIONS = [
 
 export function CreateProjectModal({ open, onClose }: Props) {
   const router = useRouter();
+  const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState("");
   const [pipeline, setPipeline] = useState<PipelineType>("B");
   const [videoCount, setVideoCount] = useState(1);
+  const [brief, setBrief] = useState<BriefDraft | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Reset to step 1 on close so the next open starts fresh.
+  function close() {
+    setStep(1);
+    setError("");
+    onClose();
+  }
+
+  function handleNext() {
+    if (!name.trim()) {
+      setError("Project name is required");
+      return;
+    }
+    setError("");
+    setStep(2);
+  }
 
   async function handleCreate() {
     if (!name.trim()) {
@@ -47,8 +66,18 @@ export function CreateProjectModal({ open, onClose }: Props) {
         name: name.trim(),
         pipeline_type: pipeline,
         video_count: videoCount,
+        archetype: brief?.archetype,
       });
-      onClose();
+      // Persist any brief detail the user filled (best-effort — the brief is
+      // already auto-created with the archetype, this just enriches it).
+      if (brief && Object.keys(brief.patch).length > 0) {
+        try {
+          await updateBrief(project.id, brief.patch);
+        } catch {
+          /* non-fatal: project + default brief already exist */
+        }
+      }
+      close();
       setName("");
       router.push(`/projects/${project.id}`);
     } catch (e: unknown) {
@@ -59,106 +88,140 @@ export function CreateProjectModal({ open, onClose }: Props) {
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="New Project">
+    <Modal open={open} onClose={close} title={step === 1 ? "New Project" : `New Project · ${name || "Untitled"}`} width={680}>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 
-        {/* Pipeline selector */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-          {PIPELINE_OPTIONS.map((opt) => (
-            <button
-              key={opt.type}
-              onClick={() => setPipeline(opt.type)}
-              style={{
-                background: pipeline === opt.type ? `${opt.color}18` : "var(--elevated)",
-                border: `1px solid ${pipeline === opt.type ? opt.color : "var(--border-subtle)"}`,
-                borderRadius: 8,
-                padding: "12px",
-                cursor: "pointer",
-                textAlign: "left",
-                transition: "all 0.15s",
-              }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 600, color: opt.color, marginBottom: 2 }}>
-                {opt.label}
+        {step === 1 && (
+          <>
+            {/* Pipeline selector */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {PIPELINE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  onClick={() => setPipeline(opt.type)}
+                  style={{
+                    background: pipeline === opt.type ? `${opt.color}18` : "var(--elevated)",
+                    border: `1px solid ${pipeline === opt.type ? opt.color : "var(--border-subtle)"}`,
+                    borderRadius: 8,
+                    padding: "12px",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    transition: "all 0.15s",
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 600, color: opt.color, marginBottom: 2 }}>
+                    {opt.label}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 6 }}>{opt.sub}</div>
+                  <div style={{ fontSize: 11, color: "var(--text-body)", lineHeight: 1.4 }}>{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Name + video count, side by side */}
+            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+              <div>
+                <label style={labelStyle}>Project name</label>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleNext()}
+                  placeholder="e.g. Jewellery Brand Campaign Q3"
+                  style={inputStyle}
+                />
               </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 6 }}>{opt.sub}</div>
-              <div style={{ fontSize: 11, color: "var(--text-body)", lineHeight: 1.4 }}>{opt.desc}</div>
-            </button>
-          ))}
-        </div>
+              <div>
+                <label style={labelStyle}>Videos</label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {[1, 3, 5, 10].map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => setVideoCount(n)}
+                      style={{
+                        flex: 1,
+                        background: videoCount === n ? "var(--accent-blue)" : "var(--elevated)",
+                        border: `1px solid ${videoCount === n ? "var(--accent-blue)" : "var(--border-subtle)"}`,
+                        borderRadius: 6,
+                        padding: "8px 0",
+                        fontSize: 13,
+                        color: videoCount === n ? "#fff" : "var(--text-body)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-        {/* Name */}
-        <div>
-          <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
-            Project name
-          </label>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleCreate()}
-            placeholder="e.g. Jewellery Brand Campaign Q3"
-            style={{
-              width: "100%",
-              background: "var(--elevated)",
-              border: "1px solid var(--border-subtle)",
-              borderRadius: 6,
-              padding: "8px 10px",
-              color: "var(--text-primary)",
-              fontSize: 14,
-              outline: "none",
-              boxSizing: "border-box",
-            }}
-          />
-        </div>
-
-        {/* Video count */}
-        <div>
-          <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
-            Number of videos
-          </label>
-          <div style={{ display: "flex", gap: 6 }}>
-            {[1, 3, 5, 10].map((n) => (
-              <button
-                key={n}
-                onClick={() => setVideoCount(n)}
-                style={{
-                  background: videoCount === n ? "var(--accent-blue)" : "var(--elevated)",
-                  border: `1px solid ${videoCount === n ? "var(--accent-blue)" : "var(--border-subtle)"}`,
-                  borderRadius: 6,
-                  padding: "6px 14px",
-                  fontSize: 13,
-                  color: videoCount === n ? "#fff" : "var(--text-body)",
-                  cursor: "pointer",
-                }}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {error && (
-          <div style={{ fontSize: 12, color: "var(--destructive)" }}>{error}</div>
+          </>
         )}
 
-        <button
-          onClick={handleCreate}
-          disabled={loading}
-          style={{
-            background: "var(--accent-blue)",
-            border: "none",
-            borderRadius: 6,
-            padding: "10px",
-            fontSize: 14,
-            fontWeight: 600,
-            color: "#fff",
-            cursor: loading ? "not-allowed" : "pointer",
-            opacity: loading ? 0.7 : 1,
-          }}
-        >
-          {loading ? "Creating…" : "Create Project"}
-        </button>
+        {/* Rendered once (not per-step) so the picked archetype + entered fields
+            persist when moving between steps. step controls what it shows. */}
+        <BriefWizard pipeline={pipeline} step={step} onChange={setBrief} />
+
+        {error && <div style={{ fontSize: 12, color: "var(--destructive)" }}>{error}</div>}
+
+        {/* Footer actions */}
+        <div style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 4 }}>
+          {step === 2 ? (
+            <button onClick={() => setStep(1)} style={ghostBtn}>← Back</button>
+          ) : <span />}
+          <div style={{ display: "flex", gap: 8 }}>
+            {step === 1 ? (
+              <button onClick={handleNext} style={primaryBtn(false)}>Next →</button>
+            ) : (
+              <button onClick={handleCreate} disabled={loading} style={primaryBtn(loading)}>
+                {loading ? "Creating…" : "Create Project"}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </Modal>
   );
+}
+
+const inputStyle: React.CSSProperties = {
+  width: "100%",
+  background: "var(--elevated)",
+  border: "1px solid var(--border-subtle)",
+  borderRadius: 6,
+  padding: "8px 10px",
+  color: "var(--text-primary)",
+  fontSize: 14,
+  outline: "none",
+  boxSizing: "border-box",
+};
+
+const labelStyle: React.CSSProperties = {
+  display: "block",
+  fontSize: 12,
+  color: "var(--text-muted)",
+  marginBottom: 6,
+};
+
+const ghostBtn: React.CSSProperties = {
+  background: "none",
+  border: "1px solid var(--border-subtle)",
+  borderRadius: 6,
+  padding: "10px 18px",
+  fontSize: 13,
+  color: "var(--text-muted)",
+  cursor: "pointer",
+};
+
+function primaryBtn(disabled: boolean): React.CSSProperties {
+  return {
+    background: disabled ? "var(--elevated)" : "var(--accent-blue)",
+    border: "none",
+    borderRadius: 6,
+    padding: "10px 22px",
+    fontSize: 14,
+    fontWeight: 600,
+    color: disabled ? "var(--text-muted)" : "#fff",
+    cursor: disabled ? "not-allowed" : "pointer",
+  };
 }

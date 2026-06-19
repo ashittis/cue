@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from db.database import get_db
-from models.project import Project, ProjectVideo, ProjectBible
+from models.project import Project, ProjectVideo, ProjectBible, CreativeBrief
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -17,6 +17,8 @@ class ProjectCreate(BaseModel):
     name: str
     pipeline_type: str = "B"
     video_count: int = 1
+    archetype: str | None = None
+    source_mode: str | None = None
 
 
 class ProjectOut(BaseModel):
@@ -67,6 +69,15 @@ async def create_project(body: ProjectCreate, db: AsyncSession = Depends(get_db)
     # Create bible
     bible = ProjectBible(project_id=project.id)
     db.add(bible)
+
+    # Create the Creative Brief (Layer 0). Defaults source_mode from pipeline type.
+    default_source = "generate" if body.pipeline_type == "A" else "mine"
+    brief = CreativeBrief(
+        project_id=project.id,
+        archetype=body.archetype or "brand_marketing",
+        source_mode=body.source_mode or default_source,
+    )
+    db.add(brief)
 
     await db.commit()
     await db.refresh(project)

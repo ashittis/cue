@@ -99,7 +99,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Recent projects */}
-        <ProjectGrid projects={projects} onNew={() => setShowCreate(true)} />
+        <ProjectGrid projects={projects} onNew={() => setShowCreate(true)} onDeleted={load} />
 
       </div>
 

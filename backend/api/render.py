@@ -36,6 +36,7 @@ class RenderSpec(BaseModel):
     voice_url: Optional[str] = None
     broll_urls: List[str] = []
     multi_format: bool = False
+    proxy: bool = False  # EDL editor — fast low-res "draft" export
 
 
 class RenderRequest(BaseModel):
@@ -58,7 +59,8 @@ async def start_render(
     if spec["platform"] not in PLATFORM_SPECS:
         raise HTTPException(status_code=400, detail=f"Unknown platform: {spec['platform']}")
 
-    video.render_spec = spec
+    # Merge (not overwrite) so Pipeline A's stored script/storyboard_images survive.
+    video.render_spec = {**(video.render_spec or {}), **spec}
     video.status = "rendering"
     await db.commit()
 
@@ -73,11 +75,71 @@ async def _run_render(video_id: uuid.UUID, spec: dict) -> None:
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(ProjectVideo).where(ProjectVideo.id == video_id))
         video = result.scalar_one_or_none()
-        if not video or not video.source_file_path:
+        if not video:
             return
 
+        rs = video.render_spec or {}
+        from models.project import CreativeBrief
+        brief = (await db.execute(
+            select(CreativeBrief).where(CreativeBrief.project_id == video.project_id)
+        )).scalar_one_or_none()
+        brand = (brief.brand if brief else None) or {}
+
         try:
-            outputs = await _ffmpeg_render(video, spec, settings)
+            if video.edl:
+                # Pipeline B editor — the EDL is the source of truth once it exists
+                # (mine, assemble, or user-edited). Renders the multi-track timeline
+                # with independent audio/video via the xfade chain + v2 overlays.
+                from services import archetypes
+                from services.assembly_edl import render_edl
+                archetype = brief.archetype if brief else None
+                intensity = archetypes.resolve_intensity(archetype, brief.intensity if brief else None)
+                # spec.proxy=true → fast low-res "draft" export (still a real download).
+                draft = bool(spec.get("proxy"))
+                result = await render_edl(video, {**rs, **spec}, settings, archetype, intensity, proxy=draft)
+                outputs = result["outputs"]
+                video.render_spec = {**rs, **spec, "edl_render": True,
+                                     "music": result.get("music"), "intensity_used": intensity}
+                from sqlalchemy.orm.attributes import flag_modified
+                flag_modified(video, "render_spec")
+            elif video.source_file_path:
+                # Pipeline B (mine) — edit the uploaded footage
+                outputs = await _ffmpeg_render(video, spec, settings)
+            elif rs.get("sequence"):
+                # Pipeline B (assemble) — stitch the ordered clip sequence with
+                # transitions + music, gated by the archetype's intensity dial.
+                from services import archetypes
+                from services.assembly_b import assemble_render
+                archetype = brief.archetype if brief else None
+                intensity = archetypes.resolve_intensity(archetype, brief.intensity if brief else None)
+                result = await assemble_render(video, spec, settings, archetype, intensity)
+                outputs = result["outputs"]
+                video.render_spec = {
+                    **rs, **spec,
+                    "transitions": result["transitions"],
+                    "transition_summary": result["transition_summary"],
+                    "music": result["music"],
+                    "sound": result["sound"],
+                    "sound_summary": result["sound_summary"],
+                    "intensity_used": intensity,
+                }
+                from sqlalchemy.orm.attributes import flag_modified
+                flag_modified(video, "render_spec")
+            else:
+                # Pipeline A — assemble the generated storyboard stills into a video
+                from services.assembly_a import assemble_from_storyboard
+                outputs = await assemble_from_storyboard(video, spec, settings)
+
+            # Disclosure / watermark post-pass (opt-in via the brand kit)
+            if outputs and (brand.get("ai_disclosure") or brand.get("watermark")):
+                from services.disclosure import apply_disclosure
+                disclosed: List[str] = []
+                for url in outputs:
+                    disk = os.path.join(settings.UPLOAD_DIR, url.replace("/uploads/", "").lstrip("/"))
+                    new_path = await apply_disclosure(disk, brand)
+                    disclosed.append(f"/uploads/renders/{os.path.basename(new_path)}" if new_path else url)
+                outputs = disclosed
+
             video.preview_url = outputs[0] if outputs else None
             video.status = "ready"
         except Exception as e:

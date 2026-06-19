@@ -1,8 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ProjectVideo, Segment } from "@/types/project";
 import { PhonePreview } from "./PhonePreview";
+import { PreviewPlayer } from "./PreviewPlayer";
 import { WaveformTimeline } from "./WaveformTimeline";
+import { Timeline } from "./Timeline";
 import { IntelligencePanel } from "./IntelligencePanel";
 import { ProcessingLog } from "./ProcessingLog";
 import { VoicePanel } from "./VoicePanel";
@@ -10,6 +12,9 @@ import { ScriptGenerator } from "./ScriptGenerator";
 import { ControlToggles } from "./ControlToggles";
 import { DurationSlider } from "./DurationSlider";
 import { useTimelineStore } from "@/store/timeline";
+import { useEdlStore } from "@/store/edl";
+import { EditorToolbar } from "./EditorToolbar";
+import { SuggestionPanel } from "./SuggestionPanel";
 
 type RightPanel = "intelligence" | "script" | "voice" | "log";
 
@@ -23,14 +28,27 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
   const [currentTime, setCurrentTime] = useState(0);
   const [seekTo, setSeekTo] = useState<number | undefined>(undefined);
   const [selectedSegmentId, setSelectedSegmentId] = useState<number | null>(null);
-  const [rightPanel, setRightPanel] = useState<RightPanel>("intelligence");
-  const [showPreview, setShowPreview] = useState(false);
+  const [rightPanel, setRightPanel] = useState<RightPanel>(pipelineType === "A" ? "script" : "intelligence");
   const { zoom, setZoom, showFillers, showBroll } = useTimelineStore();
 
   const segments: Segment[] = video.segments ?? [];
   const duration = segments.length > 0 ? Math.max(...segments.map((s) => s.end)) : 60;
   const selectedSegment = segments.find((s) => s.id === selectedSegmentId) ?? null;
   const fullText = video.transcript?.text ?? "";
+
+  // Pipeline B becomes the editable EDL editor once there's footage to edit.
+  const useEdl = pipelineType === "B" && (!!video.source_file_path || segments.length > 0);
+  const [showPreview, setShowPreview] = useState(useEdl);
+  const loadEdl = useEdlStore((s) => s.load);
+  const resetEdl = useEdlStore((s) => s.reset);
+  const edl = useEdlStore((s) => s.edl);
+  const selectedSuggestionId = useEdlStore((s) => s.selectedSuggestionId);
+
+  useEffect(() => {
+    if (!useEdl) return;
+    loadEdl(video.id);
+    return () => resetEdl();
+  }, [useEdl, video.id, loadEdl, resetEdl]);
 
   function handleSeek(t: number) {
     setSeekTo(t);
@@ -86,13 +104,16 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
         {/* Spacer */}
         <div style={{ flex: 1 }} />
 
-        {/* Right: track toggles */}
-        <ControlToggles />
-
-        <div style={{ width: 1, height: 18, background: "var(--border-subtle)", margin: "0 10px" }} />
-
-        {/* Target duration */}
-        <DurationSlider />
+        {/* Right: EDL editor controls (Pipeline B) or analysis toggles (Pipeline A) */}
+        {useEdl ? (
+          <EditorToolbar />
+        ) : (
+          <>
+            <ControlToggles />
+            <div style={{ width: 1, height: 18, background: "var(--border-subtle)", margin: "0 10px" }} />
+            <DurationSlider />
+          </>
+        )}
 
         <div style={{ width: 1, height: 18, background: "var(--border-subtle)", margin: "0 10px" }} />
 
@@ -141,7 +162,7 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
             onClick={async () => {
               try {
                 await fetch(
-                  `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/analyse/${video.id}`,
+                  `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001"}/api/analyse/${video.id}`,
                   { method: "POST" }
                 );
                 onRefresh();
@@ -166,10 +187,12 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
       {/* 3-panel body */}
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
-        {/* Left: Phone preview (toggled via toolbar) */}
+        {/* Left: preview (EDL-synced player for B, legacy phone preview for A) */}
         {showPreview && (
           <div style={{ width: 240, borderRight: "1px solid var(--border-subtle)", flexShrink: 0 }}>
-            <PhonePreview video={video} onTimeUpdate={setCurrentTime} seekTo={seekTo} />
+            {useEdl
+              ? <PreviewPlayer video={video} />
+              : <PhonePreview video={video} onTimeUpdate={setCurrentTime} seekTo={seekTo} />}
           </div>
         )}
 
@@ -214,27 +237,37 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
             )}
           </div>
 
-          {/* SVG Timeline — hidden until a file is uploaded */}
-          {(!!video.source_file_path || segments.length > 0) && (
-          <div style={{ flexShrink: 0 }}>
-            <WaveformTimeline
-              videoId={video.id}
-              segments={segments}
-              currentTime={currentTime}
-              duration={duration}
-              onSeek={handleSeek}
-              selectedSegmentId={selectedSegmentId}
-              onSelectSegment={setSelectedSegmentId}
-              showFillers={showFillers}
-              showBroll={showBroll}
-              zoom={zoom}
-            />
-          </div>
+          {/* Timeline — editable EDL (Pipeline B) or legacy SVG analysis view (A) */}
+          {useEdl ? (
+            <div style={{ flexShrink: 0 }}>
+              {edl
+                ? <Timeline />
+                : <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>Building timeline…</div>}
+            </div>
+          ) : (!!video.source_file_path || segments.length > 0) && (
+            <div style={{ flexShrink: 0 }}>
+              <WaveformTimeline
+                videoId={video.id}
+                segments={segments}
+                currentTime={currentTime}
+                duration={duration}
+                onSeek={handleSeek}
+                selectedSegmentId={selectedSegmentId}
+                onSelectSegment={setSelectedSegmentId}
+                showFillers={showFillers}
+                showBroll={showBroll}
+                zoom={zoom}
+              />
+            </div>
           )}
         </div>
 
-        {/* Right: tabbed panel */}
+        {/* Right: suggestion panel (when a marker is selected) or tabbed panel */}
         <div style={{ width: 288, borderLeft: "1px solid var(--border-subtle)", flexShrink: 0, display: "flex", flexDirection: "column" }}>
+          {useEdl && selectedSuggestionId ? (
+            <SuggestionPanel video={video} />
+          ) : (
+          <>
           {/* Right panel tabs */}
           <div style={{
             display: "flex",
@@ -277,6 +310,8 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
               <ProcessingLog videoId={video.id} />
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>

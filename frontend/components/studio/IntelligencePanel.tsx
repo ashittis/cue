@@ -120,7 +120,7 @@ function BrollCard({ videoId, segmentIndex, oppIndex, opp, onRefresh }: {
   onRefresh: () => void;
 }) {
   const [generating, setGenerating] = useState(false);
-  const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
   async function generate() {
     setGenerating(true);

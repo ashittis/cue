@@ -13,7 +13,7 @@ export function RefinePrompt({ videoId, segmentIndex, opportunityIndex, onGenera
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
   async function handleGenerate() {
     if (!prompt.trim()) return;

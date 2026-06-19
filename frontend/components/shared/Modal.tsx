@@ -39,6 +39,9 @@ export function Modal({ open, onClose, title, children, width = 480 }: ModalProp
         ref={ref}
         style={{
           width,
+          maxWidth: "calc(100vw - 32px)",
+          maxHeight: "88vh",
+          overflowY: "auto",
           background: "var(--surface)",
           border: "1px solid var(--border-strong)",
           borderRadius: 12,

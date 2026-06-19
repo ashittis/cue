@@ -22,6 +22,7 @@ import logging
 from typing import List, Optional, Tuple
 
 from models.project import ProjectBible
+from services import archetypes
 from services.style_presets import get_preset
 from services.bible_ref_builder import build_character_ref_map, build_location_ref_map
 
@@ -96,10 +97,36 @@ def _location_authority_block(
     return "\n".join(lines)
 
 
+def _locale_casting_block(brief) -> Optional[str]:
+    """v2 locale/casting — make generated people and places read as locally
+    authentic for the target market instead of generic Western stock."""
+    if brief is None:
+        return None
+    aud = getattr(brief, "audience", None) or {}
+    cast = getattr(brief, "casting", None) or {}
+    lines: List[str] = []
+    region = aud.get("region") or aud.get("locale")
+    if region:
+        lines.append(f"Region / cultural setting: {region}")
+    cast_bits = [f"{k.replace('_', ' ')}: {cast[k]}"
+                 for k in ("apparent_age", "regional_appearance", "wardrobe") if cast.get(k)]
+    if cast_bits:
+        lines.append("Casting — " + "; ".join(cast_bits))
+    world_bits = [f"{k}: {cast[k]}"
+                  for k in ("settings", "signage", "vehicles", "food", "architecture") if cast.get(k)]
+    if world_bits:
+        lines.append("World — " + "; ".join(world_bits))
+    if not lines:
+        return None
+    return ("[LOCALE & CASTING]\n" + "\n".join(lines)
+            + "\nGenerate locally authentic people and places for this market — not generic Western stock.")
+
+
 async def compose_broll_prompt(
     segment: dict,
     opportunity: dict,
     bible: Optional[ProjectBible],
+    brief=None,
 ) -> Tuple[str, List[str]]:
     """
     Build the full 6-layer b-roll prompt for a single opportunity.
@@ -113,6 +140,9 @@ async def compose_broll_prompt(
         (prompt_text, reference_image_paths)
     """
     seg_type = (segment.get("segment_type") or segment.get("type") or "broll").lower()
+    # Map the canonical beat (e.g. "offer", "problem") to a framing bucket the
+    # blocking/framing/cliché tables understand (hook|cta|story|bridge|broll).
+    framing_key = archetypes.beat_to_framing(seg_type)
     seg_text = (segment.get("text") or "")[:200]
     opp_desc = (opportunity.get("concept") or opportunity.get("description") or "").strip()
     opp_prompt = (opportunity.get("suggested_prompt") or opp_desc).strip()
@@ -149,6 +179,11 @@ async def compose_broll_prompt(
             ctx_lines.append(f"Tone: {bible.tone}")
         if len(ctx_lines) > 1:
             blocks.append("\n".join(ctx_lines))
+
+    # ── Layer 2b: Locale & casting (v2) ───────────────────────────────────────
+    locale_block = _locale_casting_block(brief)
+    if locale_block:
+        blocks.append(locale_block)
 
     # ── Layer 3: Face Authority (one block per visible character) ─────────────
     if bible and character_ref_map:
@@ -192,8 +227,8 @@ async def compose_broll_prompt(
     blocks.append("\n".join(brief_lines))
 
     # ── Layer 5b: Visual decision ─────────────────────────────────────────────
-    blocking = _SEGMENT_BLOCKING.get(seg_type, _SEGMENT_BLOCKING["broll"])
-    framing = _SEGMENT_FRAMING.get(seg_type, _SEGMENT_FRAMING["broll"])
+    blocking = _SEGMENT_BLOCKING.get(framing_key, _SEGMENT_BLOCKING["broll"])
+    framing = _SEGMENT_FRAMING.get(framing_key, _SEGMENT_FRAMING["broll"])
     blocks.append(
         "[VISUAL DECISION]\n"
         f"BLOCKING: {blocking}.\n"
@@ -205,7 +240,7 @@ async def compose_broll_prompt(
     neg_items: List[str] = []
     if bible and bible.avoid:
         neg_items.append(bible.avoid.strip())
-    cliche = _SEGMENT_CLICHES.get(seg_type)
+    cliche = _SEGMENT_CLICHES.get(framing_key)
     if cliche:
         neg_items.append(cliche)
     if neg_items:

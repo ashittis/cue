@@ -21,6 +21,10 @@ from api.ws import router as ws_router
 from api.script import router as script_router
 from api.memory import router as memory_router
 from api.analytics import router as analytics_router
+from api.brief import router as brief_router
+from api.assemble import router as assemble_router
+from api.library import router as library_router
+from api.edl import router as edl_router
 
 
 @asynccontextmanager
@@ -54,6 +58,10 @@ app.include_router(ws_router)
 app.include_router(script_router, prefix="/api")
 app.include_router(memory_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
+app.include_router(brief_router, prefix="/api")
+app.include_router(assemble_router, prefix="/api")
+app.include_router(library_router, prefix="/api")
+app.include_router(edl_router, prefix="/api")
 
 # Serve uploaded files
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)

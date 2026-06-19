@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.database import get_db
 from models.project import (
-    ProjectVideo, ProjectBible,
+    ProjectVideo, ProjectBible, CreativeBrief,
     BibleCharacter, BibleCharacterPhoto,
     BibleLocation, BibleLocationPhoto,
 )
@@ -36,6 +36,12 @@ async def _fetch_bible(project_id, db: AsyncSession):
         .where(ProjectBible.project_id == project_id)
         .options(*_BIBLE_LOAD)
     )
+    return result.scalar_one_or_none()
+
+
+async def _fetch_brief(project_id, db: AsyncSession):
+    """Fetch the Creative Brief so the composer can inject locale/casting."""
+    result = await db.execute(select(CreativeBrief).where(CreativeBrief.project_id == project_id))
     return result.scalar_one_or_none()
 
 
@@ -70,6 +76,7 @@ async def generate_broll(
 
     # Eagerly load bible so compose_broll_prompt can access .characters / .locations
     bible = await _fetch_bible(video.project_id, db)
+    brief = await _fetch_brief(video.project_id, db)
 
     if body.override_prompt:
         composed_prompt = body.override_prompt
@@ -79,6 +86,7 @@ async def generate_broll(
             segment=seg,
             opportunity=opp,
             bible=bible,
+            brief=brief,
         )
 
     # Pass project_id as UUID — background task re-fetches bible fresh
@@ -168,3 +176,16 @@ async def _generate_and_store(
         video.segments = segments
         flag_modified(video, "segments")
         await db.commit()
+
+        # Notify the EDL editor so the suggestion's preview updates live.
+        try:
+            from api.ws import broadcast
+            await broadcast(str(video_id), {
+                "type": "broll_ready",
+                "segment_index": seg_idx,
+                "opportunity_index": opp_idx,
+                "generated_url": result_url,
+                "qc": opp.get("qc"),
+            })
+        except Exception:
+            pass

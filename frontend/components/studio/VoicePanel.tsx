@@ -43,7 +43,7 @@ export function VoicePanel({ videoId, transcript }: Props) {
     }
   }
 
-  const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
   return (
     <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: 14 }}>

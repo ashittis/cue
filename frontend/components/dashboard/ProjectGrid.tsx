@@ -1,17 +1,21 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { ProjectSummary } from "@/types/project";
+import { deleteProject } from "@/lib/api";
 import { StatusPill } from "../shared/StatusPill";
 import { MonoText } from "../shared/MonoText";
+import { Modal } from "../shared/Modal";
 import { PlusIcon } from "../layout/icons";
 
-function ProjectCard({ project }: { project: ProjectSummary }) {
+function ProjectCard({ project, onDelete }: { project: ProjectSummary; onDelete: (p: ProjectSummary) => void }) {
   return (
     <Link
       href={`/projects/${project.id}`}
       className="transition-colors"
       style={{
+        position: "relative",
         display: "block",
         borderRadius: 8,
         overflow: "hidden",
@@ -29,6 +33,34 @@ function ProjectCard({ project }: { project: ProjectSummary }) {
         e.currentTarget.style.borderColor = "var(--border-subtle)";
       }}
     >
+      {/* Delete — stop navigation, open confirm */}
+      <button
+        title="Delete project"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete(project); }}
+        style={{
+          position: "absolute",
+          top: 8,
+          right: 8,
+          zIndex: 2,
+          width: 26,
+          height: 26,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: 6,
+          border: "1px solid var(--border-subtle)",
+          background: "rgba(10,10,15,0.7)",
+          color: "var(--text-muted)",
+          fontSize: 13,
+          lineHeight: 1,
+          cursor: "pointer",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.color = "var(--destructive)"; e.currentTarget.style.borderColor = "var(--destructive)"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.borderColor = "var(--border-subtle)"; }}
+      >
+        🗑
+      </button>
+
       {/* Thumbnail */}
       <div style={{
         width: "100%",
@@ -109,7 +141,26 @@ function EmptyState({ onNew }: { onNew: () => void }) {
   );
 }
 
-export function ProjectGrid({ projects, onNew }: { projects: ProjectSummary[]; onNew: () => void }) {
+export function ProjectGrid({ projects, onNew, onDeleted }: { projects: ProjectSummary[]; onNew: () => void; onDeleted?: () => void }) {
+  const [pending, setPending] = useState<ProjectSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function confirmDelete() {
+    if (!pending) return;
+    setDeleting(true);
+    setError("");
+    try {
+      await deleteProject(pending.id);
+      setPending(null);
+      onDeleted?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
@@ -138,9 +189,40 @@ export function ProjectGrid({ projects, onNew }: { projects: ProjectSummary[]; o
         {projects.length === 0 ? (
           <EmptyState onNew={onNew} />
         ) : (
-          projects.map((p) => <ProjectCard key={p.id} project={p} />)
+          projects.map((p) => <ProjectCard key={p.id} project={p} onDelete={setPending} />)
         )}
       </div>
+
+      <Modal open={!!pending} onClose={() => !deleting && setPending(null)} title="Delete project" width={420}>
+        <p style={{ fontSize: 13, color: "var(--text-body)", lineHeight: 1.6, margin: "0 0 8px" }}>
+          Permanently delete <strong style={{ color: "var(--text-primary)" }}>{pending?.name}</strong>? This removes
+          its videos, brief, and all edits. This can&apos;t be undone.
+        </p>
+        {error && <div style={{ fontSize: 12, color: "var(--destructive)", marginBottom: 8 }}>{error}</div>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          <button
+            onClick={() => setPending(null)}
+            disabled={deleting}
+            style={{
+              background: "none", border: "1px solid var(--border-subtle)", borderRadius: 6,
+              padding: "7px 14px", fontSize: 12, color: "var(--text-muted)", cursor: deleting ? "not-allowed" : "pointer",
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            onClick={confirmDelete}
+            disabled={deleting}
+            style={{
+              background: "var(--destructive)", border: "none", borderRadius: 6,
+              padding: "7px 14px", fontSize: 12, fontWeight: 600, color: "#fff",
+              cursor: deleting ? "not-allowed" : "pointer", opacity: deleting ? 0.7 : 1,
+            }}
+          >
+            {deleting ? "Deleting…" : "Delete project"}
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

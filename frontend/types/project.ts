@@ -99,12 +99,223 @@ export interface RenderSpec {
   music_url: string | null;
   voice_url: string | null;
   broll_urls: string[];
+  // Pipeline-specific payloads stored on the same JSON column:
+  sequence?: { order: number[]; strategy?: string } | null;     // assemble
+  storyboard_images?: (string | null)[];                         // generative (A)
+  script?: unknown;                                              // generative (A)
+  transition_summary?: Record<string, number>;                   // assemble render
+  intensity_used?: number;
 }
 
 export interface CreateProjectPayload {
   name: string;
   pipeline_type: PipelineType;
   video_count: number;
+  archetype?: string;
+  source_mode?: string;
+}
+
+// ── Pipeline B editor — EDL (edit decision list) ─────────────────────────────
+// Mirrors backend/services/edl_builder.py. The editable multi-track timeline:
+// linked video(v1)+audio(a1) spine pairs, video-only inserts on v2 (L-cuts), and
+// a music lane a2. Times are seconds.
+export type TrackType = "video" | "audio";
+export type LinkState = "linked" | "unlinked";
+export type ItemOrigin = "auto" | "insert" | "user";
+
+export interface EDLSource {
+  id: string;
+  kind: "clip" | "source_file" | "asset" | "generated";
+  url: string | null;
+  path: string | null;
+  duration: number | null;
+  has_audio: boolean;
+  label?: string;
+  tags?: string | null;
+}
+
+export interface EDLTrack {
+  id: string;
+  type: TrackType;
+  index: number;
+  label: string;
+  muted: boolean;
+  solo: boolean;
+  locked: boolean;
+}
+
+export interface EDLReframe {
+  focus_x: number;
+  focus_y: number;
+}
+
+export interface EDLInsertMeta {
+  concept: string | null;
+  ken_burns: boolean;
+  safe_zone: string;
+  source: string | null;
+}
+
+export interface EDLItem {
+  id: string;
+  track_id: string;
+  source_id: string | null;
+  kind: TrackType;
+  in_point: number;
+  out_point: number;
+  timeline_start: number;
+  timeline_end: number;
+  speed: number;
+  link_group_id: string | null;
+  link_state: LinkState;
+  enabled: boolean;
+  label: string;
+  reframe: EDLReframe | null;
+  origin: ItemOrigin;
+  insert_meta: EDLInsertMeta | null;
+}
+
+export interface EDLTransition {
+  id: string;
+  track_id: string;
+  from_item: string;
+  to_item: string;
+  type: string;
+  xfade: string;
+  duration: number;
+  on_beat: boolean;
+  editable: boolean;
+}
+
+export interface EDLCaptionWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface EDLCaption {
+  id: string;
+  track_index: number;
+  text: string;
+  timeline_start: number;
+  timeline_end: number;
+  words: EDLCaptionWord[];
+  style: string;
+  edited: boolean;
+}
+
+export interface EDLMarker {
+  id: string;
+  time: number;
+  label: string;
+  color: string;
+  kind: "user" | "beat" | "chapter";
+}
+
+// An opt-in AI enhancement marker — NOT a timeline item. The user clicks it,
+// previews a generated concept, and only on approve does it become a v2 layer.
+export type SuggestionStatus = "proposed" | "ready" | "approved" | "rejected";
+
+export interface EDLSuggestion {
+  id: string;
+  status: SuggestionStatus;
+  timeline_start: number;
+  timeline_end: number;
+  concept: string;
+  reason: string; // the "why" surfaced in the panel
+  suggested_prompt: string;
+  segment_id: number | null;
+  opportunity_index: number;
+  source: "generate" | "retrieve";
+  asset_url: string | null; // set for library (retrieve) matches — pre-previewed
+  approved_item_id: string | null; // the v2 item once approved (reject removes it)
+}
+
+export interface EDL {
+  version: number;
+  revision: number;
+  origin: "auto" | "edited";
+  auto_signature: string;
+  duration: number;
+  fps: number;
+  frame: number;
+  sources: EDLSource[];
+  tracks: EDLTrack[];
+  items: EDLItem[];
+  transitions: EDLTransition[];
+  captions: EDLCaption[];
+  markers: EDLMarker[];
+  suggestions: EDLSuggestion[];
+  meta: Record<string, unknown>;
+}
+
+export interface EDLResponse {
+  edl: EDL;
+  version: number;
+  origin: "auto" | "edited";
+  proxy_url: string | null;
+}
+
+// ── Creative Brief + Archetype (v2 Layer 0) ──────────────────────────────────
+export type ArchetypeKey =
+  | "direct_ad"
+  | "brand_marketing"
+  | "educational"
+  | "story"
+  | "podcast_clip"
+  | "testimonial";
+
+export type SourceMode = "generate" | "mine" | "assemble";
+
+export interface ArchetypeProfile {
+  key: string;
+  label: string;
+  summary: string;
+  hook: string;
+  structure: string[];
+  cta: string;
+  cut_rhythm: string;
+  default_pacing: string;
+  default_intensity: number;
+  music_register: string;
+  broll_strategy: string;
+  caption_density: string;
+  duration_range: [number, number];
+  style_preset: string;
+  intake_fields: string[];
+  scoring_weights: Record<string, number>;
+}
+
+export interface ArchetypesResponse {
+  version: number;
+  archetypes: ArchetypeProfile[];
+}
+
+export interface RepurposeAsset {
+  id: string;
+  label: string;
+  storage_path: string;
+  kind: "clip" | "image";
+  tags: string | null;
+  duration: number | null;
+}
+
+export interface CreativeBrief {
+  id?: string;
+  project_id?: string;
+  archetype: string;
+  source_mode: string | null;
+  intensity: number | null;
+  resolved_intensity?: number;
+  intent: Record<string, unknown>;
+  audience: Record<string, unknown>;
+  message: Record<string, unknown>;
+  tone: Record<string, unknown>;
+  brand: Record<string, unknown>;
+  casting: Record<string, unknown>;
+  output: Record<string, unknown>;
+  intake_fields?: string[];
+  archetype_profile?: ArchetypeProfile;
 }
 
 export interface BibleCharacterPhoto {

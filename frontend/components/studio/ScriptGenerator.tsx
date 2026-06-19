@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { api } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, getScriptDraft, saveScriptDraft } from "@/lib/api";
 import { SparkleIcon } from "@/components/layout/icons";
 
 interface StoryBeat {
@@ -25,7 +25,7 @@ interface Props {
   onRenderStarted?: () => void;
 }
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 const TONES = ["engaging", "educational", "humorous", "urgent", "inspirational", "conversational"];
 
@@ -69,6 +69,66 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
   const [produceStep, setProduceStep] = useState("");
   const [produceError, setProduceError] = useState("");
   const [renderStarted, setRenderStarted] = useState(false);
+
+  // ── Resume the saved working state on mount, and autosave every edit so the
+  // flow survives leaving the studio (tab switch or navigating away). Source of
+  // truth is the backend, not a stale prop, so a remount always hydrates fresh.
+  const [hydratedVideoId, setHydratedVideoId] = useState<string | null>(null);
+  const hydrated = useRef(false);
+  const hydrating = hydratedVideoId !== videoId;
+
+  useEffect(() => {
+    let cancelled = false;
+    hydrated.current = false;
+    getScriptDraft(videoId)
+      .then((res) => {
+        if (cancelled) return;
+        const d = res.draft;
+        if (d) {
+          setIdea(d.idea ?? "");
+          setAudience(d.audience ?? "");
+          setTone(d.tone ?? "engaging");
+          setDuration(d.duration ?? 60);
+          setEditedScript(d.full_script ?? "");
+          setEditedBeats((d.storyboard ?? []).map((b) => ({ ...b })));
+          setBeatImages(d.storyboard_images ?? (d.storyboard ?? []).map(() => null));
+          if (d.full_script || (d.storyboard?.length ?? 0) > 0) {
+            setScript({ hook_variants: [], body: "", cta: "", full_script: d.full_script ?? "", storyboard: d.storyboard ?? [] });
+          }
+          setStep((d.step === 2 || d.step === 3 ? d.step : 1) as 1 | 2 | 3);
+        } else if (res.script?.storyboard?.length) {
+          // No draft but a script was generated before — resume from it.
+          const s = res.script;
+          setScript({ hook_variants: [], body: "", cta: "", full_script: s.full_script ?? "", storyboard: s.storyboard ?? [] });
+          setEditedScript(s.full_script ?? "");
+          setEditedBeats((s.storyboard ?? []).map((b) => ({ ...b })));
+          setBeatImages(res.storyboard_images?.length ? res.storyboard_images : (s.storyboard ?? []).map(() => null));
+          setStep(3);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled) return;
+        hydrated.current = true;
+        setHydratedVideoId(videoId);
+      });
+    return () => { cancelled = true; };
+  }, [videoId]);
+
+  // Debounced autosave of the full working state.
+  useEffect(() => {
+    if (!hydrated.current) return;
+    if (!idea.trim() && !editedScript.trim() && editedBeats.length === 0) return;
+    const t = setTimeout(() => {
+      saveScriptDraft(videoId, {
+        idea, audience, tone, duration, step,
+        full_script: editedScript,
+        storyboard: editedBeats,
+        storyboard_images: beatImages,
+      }).catch(() => {});
+    }, 700);
+    return () => clearTimeout(t);
+  }, [videoId, idea, audience, tone, duration, step, editedScript, editedBeats, beatImages]);
 
   async function generate() {
     if (!idea.trim()) return;
@@ -155,6 +215,28 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
     setEditedBeats((prev) => prev.map((b, idx) => idx === i ? { ...b, text } : b));
   }
 
+  // Storyboard approve/swap — reorder or drop a shot before render. Keep the
+  // generated images aligned with their beats.
+  function moveBeat(i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= editedBeats.length) return;
+    setEditedBeats((prev) => {
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+    setBeatImages((prev) => {
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  }
+
+  function removeBeat(i: number) {
+    setEditedBeats((prev) => prev.filter((_, idx) => idx !== i));
+    setBeatImages((prev) => prev.filter((_, idx) => idx !== i));
+  }
+
   function reset() {
     setScript(null);
     setStep(1);
@@ -166,36 +248,10 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
     setGeneratingImages(false);
   }
 
-  // ── Step indicator ──────────────────────────────────────────────────────────
-  function StepIndicator() {
-    const labels = ["Input", "Script", "Storyboard"];
+  if (hydrating) {
     return (
-      <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
-        {labels.map((label, i) => {
-          const n = (i + 1) as 1 | 2 | 3;
-          const active = step === n;
-          const done = step > n;
-          return (
-            <div key={label} style={{ display: "flex", alignItems: "center" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                <div style={{
-                  width: 18, height: 18, borderRadius: "50%", flexShrink: 0,
-                  background: active ? "var(--accent-violet)" : done ? "var(--accent-teal)" : "var(--border-subtle)",
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  fontSize: 9, fontWeight: 700, color: active || done ? "#fff" : "var(--text-muted)",
-                }}>
-                  {done ? "✓" : n}
-                </div>
-                <span style={{ fontSize: 10, fontWeight: active ? 600 : 400, color: active ? "var(--text-primary)" : "var(--text-muted)" }}>
-                  {label}
-                </span>
-              </div>
-              {i < labels.length - 1 && (
-                <div style={{ width: 18, height: 1, background: "var(--border-subtle)", margin: "0 6px" }} />
-              )}
-            </div>
-          );
-        })}
+      <div style={{ padding: 20, fontSize: 12, color: "var(--text-muted)" }}>
+        Loading…
       </div>
     );
   }
@@ -279,7 +335,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
   if (step === 2) {
     return (
       <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
-        <StepIndicator />
+        <StepIndicator step={step} />
 
         <div>
           <label style={labelStyle}>Script — edit as needed before continuing</label>
@@ -319,7 +375,7 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
     return (
       <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", height: "100%" }}>
         <style>{`@keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }`}</style>
-        <StepIndicator />
+        <StepIndicator step={step} />
 
         <div>
           <div style={sectionLabel}>Storyboard — edit spoken text if needed</div>
@@ -360,6 +416,12 @@ export function ScriptGenerator({ videoId, onScriptGenerated, onRenderStarted }:
                 </div>
                 <div style={{ fontSize: 10, color: "var(--text-muted)", marginLeft: "auto", whiteSpace: "nowrap", flexShrink: 0 }}>
                   {beat.duration}s
+                </div>
+                {/* Approve/swap controls — reorder or drop this shot before render */}
+                <div style={{ display: "flex", gap: 3, flexShrink: 0 }}>
+                  <button onClick={() => moveBeat(i, -1)} disabled={i === 0} title="Move up" style={beatCtrlBtn(i === 0)}>↑</button>
+                  <button onClick={() => moveBeat(i, 1)} disabled={i === editedBeats.length - 1} title="Move down" style={beatCtrlBtn(i === editedBeats.length - 1)}>↓</button>
+                  <button onClick={() => removeBeat(i)} disabled={editedBeats.length <= 1} title="Remove shot" style={beatCtrlBtn(editedBeats.length <= 1, true)}>✕</button>
                 </div>
               </div>
               <textarea
@@ -489,3 +551,54 @@ const ghostBtn: React.CSSProperties = {
   color: "var(--text-muted)",
   cursor: "pointer",
 };
+
+// Step indicator — hoisted out of the component (stable identity across renders)
+function StepIndicator({ step }: { step: 1 | 2 | 3 }) {
+  const labels = ["Input", "Script", "Storyboard"];
+  return (
+    <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
+      {labels.map((label, i) => {
+        const n = (i + 1) as 1 | 2 | 3;
+        const active = step === n;
+        const done = step > n;
+        return (
+          <div key={label} style={{ display: "flex", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              <div style={{
+                width: 18, height: 18, borderRadius: "50%", flexShrink: 0,
+                background: active ? "var(--accent-violet)" : done ? "var(--accent-teal)" : "var(--border-subtle)",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: 9, fontWeight: 700, color: active || done ? "#fff" : "var(--text-muted)",
+              }}>
+                {done ? "✓" : n}
+              </div>
+              <span style={{ fontSize: 10, fontWeight: active ? 600 : 400, color: active ? "var(--text-primary)" : "var(--text-muted)" }}>
+                {label}
+              </span>
+            </div>
+            {i < labels.length - 1 && (
+              <div style={{ width: 18, height: 1, background: "var(--border-subtle)", margin: "0 6px" }} />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function beatCtrlBtn(disabled: boolean, danger = false): React.CSSProperties {
+  return {
+    width: 20,
+    height: 20,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 11,
+    lineHeight: 1,
+    borderRadius: 4,
+    border: "1px solid var(--border-subtle)",
+    background: "transparent",
+    color: disabled ? "var(--border-subtle)" : danger ? "var(--destructive)" : "var(--text-muted)",
+    cursor: disabled ? "not-allowed" : "pointer",
+  };
+}

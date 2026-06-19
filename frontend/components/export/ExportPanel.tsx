@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ProjectVideo } from "@/types/project";
-import { api } from "@/lib/api";
+import { api, getBrief, updateBrief } from "@/lib/api";
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 const PLATFORMS = [
   { id: "instagram_reels", label: "Instagram Reels", icon: "📸", dims: "1080×1920 · 30fps · 90s max" },
@@ -28,8 +28,26 @@ export function ExportPanel({ video, onRefresh }: Props) {
   const [platform, setPlatform] = useState("instagram_reels");
   const [captionStyle, setCaptionStyle] = useState("karaoke");
   const [multiFormat, setMultiFormat] = useState(false);
+  const [quality, setQuality] = useState<"final" | "draft">("final");
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState("");
+  const [intensity, setIntensity] = useState<number | null>(null);
+
+  // Load the brief's intensity (the SFX / transition aggressiveness dial)
+  useEffect(() => {
+    getBrief(video.project_id)
+      .then((b) => setIntensity(b.resolved_intensity ?? b.intensity ?? 0.5))
+      .catch(() => setIntensity(0.5));
+  }, [video.project_id]);
+
+  async function commitIntensity(v: number) {
+    setIntensity(v);
+    try {
+      await updateBrief(video.project_id, { intensity: v });
+    } catch {
+      /* non-fatal */
+    }
+  }
 
   async function startRender() {
     setRendering(true);
@@ -44,6 +62,7 @@ export function ExportPanel({ video, onRefresh }: Props) {
           voice_url: null,
           broll_urls: [],
           multi_format: multiFormat,
+          proxy: quality === "draft",
         },
       });
       // Poll for completion
@@ -56,8 +75,11 @@ export function ExportPanel({ video, onRefresh }: Props) {
     }
   }
 
+  const rs = video.render_spec;
+  const isAssemble = !!rs?.sequence;
+  const hasContent = !!video.source_file_path || isAssemble || (rs?.storyboard_images?.length ?? 0) > 0;
   const isReady = video.status === "ready" && video.preview_url;
-  const canRender = !!video.source_file_path && !rendering;
+  const canRender = hasContent && !rendering;
 
   return (
     <div style={{ padding: "32px", maxWidth: 720, display: "flex", flexDirection: "column", gap: 28 }}>
@@ -147,11 +169,59 @@ export function ExportPanel({ video, onRefresh }: Props) {
         </button>
       </Section>
 
+      {/* Intensity dial — SFX & transition aggressiveness (tied to the archetype) */}
+      <Section title="Intensity">
+        <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8, lineHeight: 1.5 }}>
+          Drives transition and sound-design density. Lower = restrained (educational);
+          higher = hot (ad / hype). Defaults to the archetype.
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Calm</span>
+          <input
+            type="range" min={0} max={1} step={0.05}
+            value={intensity ?? 0.5}
+            onChange={(e) => commitIntensity(parseFloat(e.target.value))}
+            style={{ flex: 1 }}
+          />
+          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Hot</span>
+          <span style={{ fontSize: 12, color: "var(--accent-blue)", fontWeight: 600, minWidth: 32, textAlign: "right" }}>
+            {(intensity ?? 0.5).toFixed(2)}
+          </span>
+        </div>
+      </Section>
+
+      {/* Export quality — draft (fast, low-res) vs final */}
+      <Section title="Export quality">
+        <div style={{ display: "flex", gap: 10 }}>
+          {[
+            { id: "final" as const, label: "Final", desc: "Full resolution, captions" },
+            { id: "draft" as const, label: "Draft", desc: "Fast 540p proxy for review" },
+          ].map((q) => (
+            <button
+              key={q.id}
+              onClick={() => setQuality(q.id)}
+              style={{
+                flex: 1,
+                padding: "10px",
+                borderRadius: 8,
+                background: quality === q.id ? "rgba(77,124,254,0.1)" : "var(--elevated)",
+                border: `1px solid ${quality === q.id ? "var(--accent-blue)" : "var(--border-subtle)"}`,
+                cursor: "pointer",
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", marginBottom: 3 }}>{q.label}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{q.desc}</div>
+            </button>
+          ))}
+        </div>
+      </Section>
+
       {/* Render */}
       <Section title="Render">
-        {!video.source_file_path ? (
+        {!hasContent ? (
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-            Upload a video in the Studio tab first.
+            Add footage in the Studio tab first (upload, assemble clips, or generate a script).
           </div>
         ) : isReady ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

@@ -24,6 +24,40 @@ from models.project import CreatorMemory, ProjectVideo
 logger = logging.getLogger(__name__)
 
 
+def brand_key(project_id, suffix: str) -> str:
+    """Namespace a memory key to a brand/project so brand memory does not leak
+    across unrelated projects. CreatorMemory.key is globally unique, so without
+    this every project would overwrite the same global keys."""
+    return f"brand:{project_id}:{suffix}"
+
+
+# House-style defaults shared across this creator's projects (the "next video
+# inherits the brief" promise — you correct, you don't refill).
+BRAND_DEFAULT = "brand:default:"
+
+
+async def save_brand_defaults(db, audience=None, brand=None, casting=None) -> list[str]:
+    """Persist the brief's reusable groups as the creator's house defaults."""
+    saved: list[str] = []
+    for name, val in (("audience", audience), ("brand", brand), ("casting", casting)):
+        if val:  # only overwrite when there's something to remember
+            await upsert_memory(db, BRAND_DEFAULT + name, val,
+                                category="preference", note="Brand house default")
+            saved.append(name)
+    return saved
+
+
+async def get_brand_defaults(db) -> dict:
+    """Read the creator's house defaults for pre-filling a new brief."""
+    out: dict = {}
+    for name in ("audience", "brand", "casting"):
+        r = await db.execute(select(CreatorMemory).where(CreatorMemory.key == BRAND_DEFAULT + name))
+        m = r.scalar_one_or_none()
+        if m:
+            out[name] = m.value
+    return out
+
+
 async def upsert_memory(
     db: AsyncSession,
     key: str,
@@ -80,6 +114,7 @@ async def infer_memories_from_video(
 
     upserted: list[str] = []
     project_id = video.project_id
+    bk = lambda s: brand_key(project_id, s)  # namespace all inferred keys to this brand
 
     # Collect per-segment metrics
     engagement_scores = []
@@ -129,68 +164,68 @@ async def infer_memories_from_video(
 
     avg_eng = round(sum(engagement_scores) / len(engagement_scores), 3)
     await upsert_memory(
-        db, "perf_avg_engagement",
+        db, bk("perf_avg_engagement"),
         {"v": avg_eng, "sample_size": len(engagement_scores)},
         category="performance",
         note=f"Average engagement across {len(engagement_scores)} segments",
         source_project_id=project_id,
     )
-    upserted.append("perf_avg_engagement")
+    upserted.append(bk("perf_avg_engagement"))
 
     if semantic_scores:
         avg_sem = round(sum(semantic_scores) / len(semantic_scores), 3)
         await upsert_memory(
-            db, "perf_avg_semantic_density",
+            db, bk("perf_avg_semantic_density"),
             {"v": avg_sem, "sample_size": len(semantic_scores)},
             category="performance",
             note=f"Average semantic density across {len(semantic_scores)} segments",
             source_project_id=project_id,
         )
-        upserted.append("perf_avg_semantic_density")
+        upserted.append(bk("perf_avg_semantic_density"))
 
     if hook_scores:
         avg_hook = round(sum(hook_scores) / len(hook_scores), 3)
         await upsert_memory(
-            db, "perf_hook_strength",
+            db, bk("perf_hook_strength"),
             {"v": avg_hook, "sample_size": len(hook_scores)},
             category="performance",
             note=f"Average engagement score of hook segments",
             source_project_id=project_id,
         )
-        upserted.append("perf_hook_strength")
+        upserted.append(bk("perf_hook_strength"))
 
     if emotions:
         top_emotion, count = Counter(emotions).most_common(1)[0]
         await upsert_memory(
-            db, "content_top_emotion",
+            db, bk("content_top_emotion"),
             {"v": top_emotion, "count": count, "total": len(emotions)},
             category="content",
             note=f"Most frequent emotional tone in segments",
             source_project_id=project_id,
         )
-        upserted.append("content_top_emotion")
+        upserted.append(bk("content_top_emotion"))
 
     if seg_types:
         type_dist = dict(Counter(seg_types))
         await upsert_memory(
-            db, "content_segment_type_distribution",
+            db, bk("content_segment_type_distribution"),
             type_dist,
             category="content",
             note="Segment type distribution",
             source_project_id=project_id,
         )
-        upserted.append("content_segment_type_distribution")
+        upserted.append(bk("content_segment_type_distribution"))
 
     if broll_total > 0:
         qc_rate = round(broll_qc_passed / max(broll_generated, 1), 3) if broll_generated else 0
         await upsert_memory(
-            db, "perf_broll_qc_pass_rate",
+            db, bk("perf_broll_qc_pass_rate"),
             {"v": qc_rate, "generated": broll_generated, "total": broll_total},
             category="performance",
             note="B-roll QC pass rate",
             source_project_id=project_id,
         )
-        upserted.append("perf_broll_qc_pass_rate")
+        upserted.append(bk("perf_broll_qc_pass_rate"))
 
     logger.info("[creator_memory] Inferred %d memories from video %s", len(upserted), video.id)
     return upserted

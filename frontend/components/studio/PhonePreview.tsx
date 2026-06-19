@@ -2,7 +2,7 @@
 import { useRef, useEffect, useState } from "react";
 import { ProjectVideo } from "@/types/project";
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 interface Props {
   video: ProjectVideo;

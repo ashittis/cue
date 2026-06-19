@@ -42,3 +42,4 @@ npm-debug.log*
 *.jpg
 *.jpeg
 !backend/**/*.example
+!frontend/public/cue-logo.png

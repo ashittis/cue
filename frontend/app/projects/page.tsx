@@ -45,7 +45,7 @@ export default function ProjectsPage() {
             + New project
           </button>
         </div>
-        <ProjectGrid projects={projects} onNew={() => setShowCreate(true)} />
+        <ProjectGrid projects={projects} onNew={() => setShowCreate(true)} onDeleted={load} />
       </div>
 
       <CreateProjectModal

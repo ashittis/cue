@@ -4,7 +4,7 @@ import { ProjectBible, BibleCharacter, BibleLocation, BibleProp } from "@/types/
 import { api, uploadFile } from "@/lib/api";
 import { PlusIcon } from "@/components/layout/icons";
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 interface Props {
   projectId: string;

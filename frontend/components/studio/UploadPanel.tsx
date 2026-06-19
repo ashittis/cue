@@ -1,7 +1,7 @@
 "use client";
 import { useState, useRef, DragEvent } from "react";
 import { ProjectVideo } from "@/types/project";
-import { uploadFile, api } from "@/lib/api";
+import { uploadFile, uploadFiles, api } from "@/lib/api";
 import { UploadIcon } from "@/components/layout/icons";
 
 interface Props {
@@ -9,13 +9,37 @@ interface Props {
   onDone: () => void;
 }
 
+type SourceMode = "mine" | "assemble";
+
 export function UploadPanel({ video, onDone }: Props) {
+  const [mode, setMode] = useState<SourceMode>("mine");
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [step, setStep] = useState<"idle" | "uploading" | "transcribing" | "analysing" | "done">("idle");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Assemble shape — many clips analysed, scored, and sequenced into an arc.
+  async function handleClips(files: File[]) {
+    setUploading(true);
+    setError("");
+    setStep("uploading");
+    try {
+      await uploadFiles(`/api/assemble/${video.id}/clips`, files);
+      setProgress(50);
+      setStep("analysing");
+      await pollStatus(video.id, "analysed", 120);
+      setProgress(100);
+      setStep("done");
+      setTimeout(onDone, 800);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Assembly failed");
+      setStep("idle");
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function handleFile(file: File) {
     setUploading(true);
@@ -52,12 +76,37 @@ export function UploadPanel({ video, onDone }: Props) {
   function onDrop(e: DragEvent) {
     e.preventDefault();
     setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
+    const files = Array.from(e.dataTransfer.files);
+    if (!files.length) return;
+    if (mode === "assemble") handleClips(files);
+    else handleFile(files[0]);
   }
 
   return (
     <div style={{ padding: "40px 32px", display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}>
+      {/* Mine vs Assemble — the two input shapes */}
+      {!uploading && (
+        <div style={{ display: "flex", gap: 8, width: "100%", maxWidth: 520 }}>
+          {([
+            { id: "mine", label: "Mine", sub: "One long file → best moments" },
+            { id: "assemble", label: "Assemble", sub: "Many clips → sequenced reel" },
+          ] as const).map((m) => (
+            <button
+              key={m.id}
+              onClick={() => setMode(m.id)}
+              style={{
+                flex: 1, textAlign: "left", padding: "10px 12px", borderRadius: 8, cursor: "pointer",
+                background: mode === m.id ? "rgba(0,212,168,0.10)" : "var(--surface)",
+                border: `1px solid ${mode === m.id ? "var(--accent-teal)" : "var(--border-subtle)"}`,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 600, color: mode === m.id ? "var(--accent-teal)" : "var(--text-primary)" }}>{m.label}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{m.sub}</div>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Drop zone */}
       <div
         onDragEnter={(e) => { e.preventDefault(); setDragging(true); }}
@@ -93,10 +142,14 @@ export function UploadPanel({ video, onDone }: Props) {
         </div>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", marginBottom: 4 }}>
-            {uploading ? "Processing…" : "Drop video here"}
+            {uploading ? "Processing…" : mode === "assemble" ? "Drop your clips here" : "Drop video here"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            {uploading ? getStepLabel(step) : "MP4, MOV, AVI, WebM · up to 2 GB"}
+            {uploading
+              ? getStepLabel(step)
+              : mode === "assemble"
+                ? "Select multiple clips — MP4, MOV, WebM"
+                : "MP4, MOV, AVI, WebM · up to 2 GB"}
           </div>
         </div>
         {!uploading && (
@@ -116,10 +169,13 @@ export function UploadPanel({ video, onDone }: Props) {
         ref={fileRef}
         type="file"
         accept="video/*"
+        multiple={mode === "assemble"}
         style={{ display: "none" }}
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleFile(file);
+          const files = Array.from(e.target.files ?? []);
+          if (!files.length) return;
+          if (mode === "assemble") handleClips(files);
+          else handleFile(files[0]);
         }}
       />
 

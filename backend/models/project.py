@@ -25,6 +25,7 @@ class Project(Base):
 
     videos: Mapped[list["ProjectVideo"]] = relationship("ProjectVideo", back_populates="project", cascade="all, delete-orphan")
     bible: Mapped["ProjectBible | None"] = relationship("ProjectBible", back_populates="project", uselist=False, cascade="all, delete-orphan")
+    brief: Mapped["CreativeBrief | None"] = relationship("CreativeBrief", back_populates="project", uselist=False, cascade="all, delete-orphan")
 
 
 class ProjectVideo(Base):
@@ -40,6 +41,17 @@ class ProjectVideo(Base):
     transcript: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     segments: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     render_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # ── Pipeline B editor (EDL) ────────────────────────────────────────────────
+    # The editable multi-track timeline. NULL until the studio first opens (then
+    # lazily built from segments + render_spec). Once present it is the single
+    # source of truth for render. Strictly additive — legacy paths run unchanged
+    # when edl IS NULL.
+    edl: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    edl_version: Mapped[int] = mapped_column(Integer, default=0)  # == edl["revision"]
+    edl_origin: Mapped[str | None] = mapped_column(String(10), nullable=True)  # auto | edited
+    proxy_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # low-res preview render
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -139,3 +151,67 @@ class CreatorMemory(Base):
     source_project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RepurposeAsset(Base):
+    """Reusable footage/stock library (the /library page). Insertion intelligence
+    retrieves from here (by keyword / perceptual hash) before generating."""
+
+    __tablename__ = "repurpose_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), default="clip")  # clip | image
+    tags: Mapped[str | None] = mapped_column(Text, nullable=True)  # comma-separated keywords
+    ahash: Mapped[str | None] = mapped_column(String(20), nullable=True)  # 64-bit aHash as hex
+    duration: Mapped[float | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EDLVersion(Base):
+    """Snapshot history of a video's EDL (autosave + manual saves), so a bad
+    auto-edit pass or manual edit can be rolled back. Create-only table — picked
+    up by create_all on startup, no migration. The restore UI is deferred, but the
+    table ships now so history is captured from day one."""
+
+    __tablename__ = "edl_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    video_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("project_videos.id", ondelete="CASCADE"), index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    edl: Mapped[dict] = mapped_column(JSON, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(50), nullable=True)  # autosave | manual | pre-render
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CreativeBrief(Base):
+    """Layer 0 — the Creative Brief. Per-project intent that travels through both
+    pipelines and configures them. 1:1 with Project (mirrors ProjectBible).
+
+    First-class columns are the ones the pipelines branch on; the seven v2 intent
+    groups are grouped JSON to keep the schema small and additive (no migrations —
+    create_all only creates new tables, never alters existing ones)."""
+
+    __tablename__ = "creative_briefs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), unique=True)
+
+    # Pipelines branch on these → first-class columns
+    archetype: Mapped[str] = mapped_column(String(50), default="brand_marketing")
+    source_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)  # generate | mine | assemble
+    intensity: Mapped[float | None] = mapped_column(nullable=True)  # 0..1; null → archetype default
+
+    # The seven intent groups (v2 Layer 0) as grouped JSON
+    intent: Mapped[dict | None] = mapped_column(JSON, nullable=True)    # goal
+    audience: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # audience, region, locale, language, platforms[]
+    message: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # core_message, cta, must_say[], mandatory_claims[], banned_words[]
+    tone: Mapped[dict | None] = mapped_column(JSON, nullable=True)      # emotional_register, pacing, visual_refs[]
+    brand: Mapped[dict | None] = mapped_column(JSON, nullable=True)     # logo, fonts, colours, caption_style, brand_voice, watermark, ai_disclosure
+    casting: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # apparent_age, regional_appearance, wardrobe, settings, signage, vehicles, music_genre
+    output: Mapped[dict | None] = mapped_column(JSON, nullable=True)    # aspect_ratios[], num_outputs, duration_target, captions_language, voice
+
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    project: Mapped["Project"] = relationship("Project", back_populates="brief")

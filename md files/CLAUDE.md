@@ -8,17 +8,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 cd backend
 venv\Scripts\activate          # Windows; use source venv/bin/activate on Mac/Linux
-uvicorn main:app --reload --port 8000
+uvicorn main:app --reload --port 8001
 ```
-Health check: `http://localhost:8000/health` — look for `"db": "ok"`.
-API explorer: `http://localhost:8000/docs`
+Health check: `http://localhost:8001/health` — look for `"db": "ok"`.
+API explorer: `http://localhost:8001/docs`
 
 **Frontend** (terminal 2):
 ```bash
 cd frontend
 npm run dev
 ```
-Opens at `http://localhost:3000` (redirects to `/dashboard`).
+Opens at `http://localhost:3001` (redirects to `/dashboard`). The `dev` script pins
+port 3001 (`next dev -p 3001`); the frontend reaches the backend via
+`NEXT_PUBLIC_API_URL` (set to `http://localhost:8001` in `frontend/.env.local`).
+Backend CORS allows the frontend origin via `FRONTEND_URL` in `backend/.env`
+(`http://localhost:3001`).
 
 **First-time setup:**
 ```bash
