@@ -303,6 +303,7 @@ def build_edl(video, render_spec: dict, brief, settings,
         "captions": captions,
         "markers": markers,
         "suggestions": suggestions,
+        "overlays": [],
         "meta": {
             "platform": rs.get("platform", "instagram_reels"),
             "intensity": round(float(intensity), 3),

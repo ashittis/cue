@@ -15,7 +15,7 @@
 import { useEffect, useRef } from "react";
 import { ProjectVideo } from "@/types/project";
 import { useEdlStore } from "@/store/edl";
-import { setItemReframe, itemById } from "@/lib/edl/ops";
+import { setItemReframe, itemById, updateOverlay } from "@/lib/edl/ops";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
@@ -27,7 +27,7 @@ function absolute(url: string | null): string | null {
 export function PreviewPlayer({ video }: { video: ProjectVideo }) {
   const {
     edl, proxyUrl, proxyVersion, proxyRendering, playhead, playing,
-    setPlayhead, setPlaying, selectedItemId, commit,
+    setPlayhead, setPlaying, selectedItemId, commit, selectedOverlayId,
   } = useEdlStore();
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -78,6 +78,23 @@ export function PreviewPlayer({ video }: { video: ProjectVideo }) {
   const showFocus = !!selItem && selItem.kind === "video";
   const focus = selItem?.reframe ?? { focus_x: 0.5, focus_y: 0.5 };
 
+  // ── Draggable text overlay box for the selected overlay ───────────────────
+  const selOverlay = edl?.overlays?.find((o) => o.id === selectedOverlayId);
+  function onOverlayDrag(e: React.PointerEvent<HTMLDivElement>) {
+    if (!selOverlay) return;
+    e.stopPropagation();
+    const frame = e.currentTarget.parentElement?.getBoundingClientRect();
+    if (!frame) return;
+    const move = (ev: PointerEvent) => {
+      const x = Math.max(0, Math.min(1, (ev.clientX - frame.left) / frame.width));
+      const y = Math.max(0, Math.min(1, (ev.clientY - frame.top) / frame.height));
+      commit((c) => updateOverlay(c, selOverlay.id, { x, y }));
+    };
+    const up = () => window.removeEventListener("pointermove", move);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  }
+
   function onFocusDrag(e: React.PointerEvent<HTMLDivElement>) {
     if (!selItem) return;
     e.stopPropagation();
@@ -112,6 +129,21 @@ export function PreviewPlayer({ video }: { video: ProjectVideo }) {
             {showFocus && (
               <div onPointerDown={onFocusDrag} style={{ position: "absolute", inset: 0, cursor: "crosshair", zIndex: 2 }}>
                 <div style={{ position: "absolute", left: `${focus.focus_x * 100}%`, top: `${focus.focus_y * 100}%`, transform: "translate(-50%,-50%)", width: 18, height: 18, borderRadius: "50%", border: "2px solid var(--accent-blue)", background: "rgba(77,124,254,0.25)", boxShadow: "0 0 0 1px rgba(0,0,0,0.4)" }} />
+              </div>
+            )}
+            {selOverlay && (
+              <div
+                onPointerDown={onOverlayDrag}
+                style={{ position: "absolute", left: `${selOverlay.x * 100}%`, top: `${selOverlay.y * 100}%`,
+                  transform: "translate(-50%,-50%)", zIndex: 3, cursor: "move", maxWidth: "94%",
+                  padding: selOverlay.bg ? "2px 6px" : 0, borderRadius: 3,
+                  background: selOverlay.bg ? "rgba(0,0,0,0.5)" : "transparent",
+                  outline: "1px dashed rgba(255,255,255,0.7)", outlineOffset: 2,
+                  color: selOverlay.color, fontWeight: 800, lineHeight: 1.1, textAlign: "center",
+                  // Scale the 1080-referenced size down to the 220px-wide preview frame.
+                  fontSize: Math.max(8, selOverlay.size * (220 / 1080)),
+                  whiteSpace: "pre-wrap", textShadow: selOverlay.bg ? "none" : "0 1px 3px rgba(0,0,0,0.8)" }}>
+                {selOverlay.text || "Text"}
               </div>
             )}
           </>

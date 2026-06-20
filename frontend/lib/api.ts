@@ -200,3 +200,65 @@ export async function analyseSelection(
 export async function getSuggestions(videoId: string): Promise<{ suggestions: EDLSuggestion[] }> {
   return api.get(`/api/edl/${videoId}/suggestions`);
 }
+
+// ── Timeline visual aids (filmstrips + waveforms) ─────────────────────────────
+// Both are cached server-side per source; the returned url is /uploads-relative,
+// so prefix with mediaUrl() to display. source_id is optional — omit to use the
+// video's own uploaded source file.
+export interface FilmstripResponse {
+  url: string;
+  frames: number;
+  interval: number;
+  height: number;
+  duration: number;
+}
+
+export interface WaveformResponse {
+  peaks: number[];
+  duration: number;
+}
+
+/** Turn a backend /uploads/... path into an absolute URL the browser can load. */
+export function mediaUrl(path: string): string {
+  if (!path) return path;
+  if (path.startsWith("http")) return path;
+  return `${BASE}${path.startsWith("/") ? "" : "/"}${path}`;
+}
+
+// ── AI cleanup (silence + filler removal) ─────────────────────────────────────
+// Both return timeline ranges (seconds) the editor ripple-cuts via deleteTimeRanges.
+export interface SilenceResponse {
+  ranges: [number, number][];
+  count: number;
+  removed_seconds: number;
+}
+
+export interface FillerHit {
+  start: number;
+  end: number;
+  word: string;
+}
+
+export interface FillerResponse {
+  fillers: FillerHit[];
+  count: number;
+  removed_seconds: number;
+}
+
+export async function getSilences(videoId: string, threshold = 0.6): Promise<SilenceResponse> {
+  return api.get<SilenceResponse>(`/api/edl/${videoId}/silences?threshold=${threshold}`);
+}
+
+export async function getFillers(videoId: string): Promise<FillerResponse> {
+  return api.get<FillerResponse>(`/api/edl/${videoId}/fillers`);
+}
+
+export async function getThumbnails(videoId: string, sourceId?: string | null): Promise<FilmstripResponse> {
+  const q = sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : "";
+  return api.get<FilmstripResponse>(`/api/media/${videoId}/thumbnails${q}`);
+}
+
+export async function getWaveform(videoId: string, sourceId?: string | null): Promise<WaveformResponse> {
+  const q = sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : "";
+  return api.get<WaveformResponse>(`/api/media/${videoId}/waveform${q}`);
+}

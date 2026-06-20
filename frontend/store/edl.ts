@@ -22,6 +22,7 @@ interface EdlState {
   selectedItemId: string | null;
   selectedTransitionId: string | null;
   selectedSuggestionId: string | null;
+  selectedOverlayId: string | null;
   tool: Tool;
   snap: boolean;
   zoom: number;
@@ -58,6 +59,7 @@ interface EdlState {
   selectItem: (id: string | null) => void;
   selectTransition: (id: string | null) => void;
   selectSuggestion: (id: string | null) => void;
+  selectOverlay: (id: string | null) => void;
   setTool: (t: Tool) => void;
   toggleSnap: () => void;
   setZoom: (z: number) => void;
@@ -164,6 +166,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
     selectedItemId: null,
     selectedTransitionId: null,
     selectedSuggestionId: null,
+    selectedOverlayId: null,
     tool: "select",
     snap: true,
     zoom: 1,
@@ -195,6 +198,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
           selectedItemId: null,
           selectedTransitionId: null,
           selectedSuggestionId: null,
+          selectedOverlayId: null,
           previews: {},
           generatingSuggestionId: null,
           selStart: null,
@@ -265,9 +269,10 @@ export const useEdlStore = create<EdlState>((set, get) => {
       }
     },
 
-    selectItem: (id) => set({ selectedItemId: id, selectedTransitionId: null, selectedSuggestionId: null }),
-    selectTransition: (id) => set({ selectedTransitionId: id, selectedItemId: null, selectedSuggestionId: null }),
-    selectSuggestion: (id) => set({ selectedSuggestionId: id, selectedItemId: null, selectedTransitionId: null }),
+    selectItem: (id) => set({ selectedItemId: id, selectedTransitionId: null, selectedSuggestionId: null, selectedOverlayId: null }),
+    selectTransition: (id) => set({ selectedTransitionId: id, selectedItemId: null, selectedSuggestionId: null, selectedOverlayId: null }),
+    selectSuggestion: (id) => set({ selectedSuggestionId: id, selectedItemId: null, selectedTransitionId: null, selectedOverlayId: null }),
+    selectOverlay: (id) => set({ selectedOverlayId: id, selectedItemId: null, selectedTransitionId: null, selectedSuggestionId: null }),
     setTool: (tool) => set({ tool }),
     toggleSnap: () => set((s) => ({ snap: !s.snap })),
     setZoom: (z) => set({ zoom: Math.max(0.5, Math.min(z, 12)) }),
@@ -326,7 +331,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
       if (proxyTimer) clearTimeout(proxyTimer);
       set({
         videoId: null, edl: null, origin: null, past: [], future: [], dirty: false,
-        selectedItemId: null, selectedTransitionId: null, selectedSuggestionId: null,
+        selectedItemId: null, selectedTransitionId: null, selectedSuggestionId: null, selectedOverlayId: null,
         previews: {}, generatingSuggestionId: null, selStart: null, selEnd: null,
         playhead: 0, playing: false, proxyUrl: null, proxyVersion: 0, proxyRendering: false,
       });

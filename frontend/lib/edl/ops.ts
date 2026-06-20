@@ -16,7 +16,7 @@
  * editing affordance (the render closes it). Slip/roll/slide are intentionally not
  * here yet (v2).
  */
-import type { EDL, EDLItem, EDLMarker, EDLReframe, EDLTransition, SuggestionStatus } from "@/types/project";
+import type { EDL, EDLItem, EDLMarker, EDLReframe, EDLTextOverlay, EDLTransition, SuggestionStatus } from "@/types/project";
 
 export const MIN_LEN = 0.1;
 
@@ -242,6 +242,65 @@ export function setItemReframe(edl: EDL, itemId: string, focus: EDLReframe): EDL
   return next;
 }
 
+/**
+ * Set playback speed for an item (and linked siblings). Recomputes timeline_end
+ * from the new playback length so the clip occupies the right span. Render applies
+ * setpts (video) + atempo (audio). Clamped to a sane 0.25–4×.
+ */
+export function setItemSpeed(edl: EDL, itemId: string, speed: number): EDL {
+  const next = clone(edl);
+  const item = itemById(next, itemId);
+  if (!item) return edl;
+  const s = Math.max(0.25, Math.min(4, speed));
+  const group = linkGroup(next.items, item);
+  for (const g of group) {
+    g.speed = s;
+    const playLen = (g.out_point - g.in_point) / s;
+    g.timeline_end = round(g.timeline_start + playLen);
+  }
+  return recomputeDuration(next);
+}
+
+/** Set audio gain multiplier (1 = unity). Applies to the item's link group. */
+export function setItemVolume(edl: EDL, itemId: string, volume: number): EDL {
+  const next = clone(edl);
+  const item = itemById(next, itemId);
+  if (!item) return edl;
+  const v = Math.max(0, Math.min(4, volume));
+  for (const g of linkGroup(next.items, item)) g.volume = round(v);
+  return next;
+}
+
+/** Set audio fade in/out (seconds). Pass null to leave a side unchanged. */
+export function setItemFade(edl: EDL, itemId: string, fadeIn: number | null, fadeOut: number | null): EDL {
+  const next = clone(edl);
+  const item = itemById(next, itemId);
+  if (!item) return edl;
+  for (const g of linkGroup(next.items, item)) {
+    if (fadeIn != null) g.fade_in = Math.max(0, round(fadeIn));
+    if (fadeOut != null) g.fade_out = Math.max(0, round(fadeOut));
+  }
+  return next;
+}
+
+/** Merge a colour-grade patch onto an item (video items only in practice). */
+export function setItemColor(edl: EDL, itemId: string, patch: Partial<NonNullable<EDLItem["color"]>>): EDL {
+  const next = clone(edl);
+  const item = itemById(next, itemId);
+  if (!item) return edl;
+  item.color = { ...(item.color ?? {}), ...patch };
+  return next;
+}
+
+/** Set or clear a Ken Burns punch-in on an item. Pass null to remove it. */
+export function setItemKenBurns(edl: EDL, itemId: string, kb: EDLItem["ken_burns"]): EDL {
+  const next = clone(edl);
+  const item = itemById(next, itemId);
+  if (!item) return edl;
+  item.ken_burns = kb;
+  return next;
+}
+
 export function editCaption(edl: EDL, captionId: string, text: string): EDL {
   const next = clone(edl);
   const cap = next.captions.find((c) => c.id === captionId);
@@ -256,6 +315,35 @@ export function addMarker(edl: EDL, t: number, label = ""): EDL {
   const m: EDLMarker = { id: uid("mk"), time: round(t), label, color: "amber", kind: "user" };
   next.markers.push(m);
   next.markers.sort((a, b) => a.time - b.time);
+  return next;
+}
+
+// ── Text overlays (Phase 4) ───────────────────────────────────────────────────
+
+/** Add a text overlay centred on screen, spanning ~2.5s from time `t`. */
+export function addOverlay(edl: EDL, t: number, text = "Text"): EDL {
+  const next = clone(edl);
+  if (!next.overlays) next.overlays = [];
+  const ov: EDLTextOverlay = {
+    id: uid("ov"), text,
+    timeline_start: round(t), timeline_end: round(t + 2.5),
+    x: 0.5, y: 0.5, size: 64, color: "#ffffff", bg: false,
+  };
+  next.overlays.push(ov);
+  return next;
+}
+
+export function updateOverlay(edl: EDL, id: string, patch: Partial<EDLTextOverlay>): EDL {
+  const next = clone(edl);
+  const ov = (next.overlays ?? []).find((o) => o.id === id);
+  if (!ov) return edl;
+  Object.assign(ov, patch);
+  return next;
+}
+
+export function removeOverlay(edl: EDL, id: string): EDL {
+  const next = clone(edl);
+  next.overlays = (next.overlays ?? []).filter((o) => o.id !== id);
   return next;
 }
 
@@ -318,6 +406,115 @@ export function setSuggestionStatus(edl: EDL, sugId: string, status: SuggestionS
   if (!sug) return edl;
   sug.status = status;
   return next;
+}
+
+// ── Bulk ripple-cut of timeline ranges (Phases 5 & 6: silence / filler removal) ─
+
+/** Merge overlapping/adjacent ranges and sort them. */
+function mergeRanges(ranges: [number, number][]): [number, number][] {
+  const sorted = ranges
+    .map(([a, b]) => [Math.min(a, b), Math.max(a, b)] as [number, number])
+    .filter(([a, b]) => b - a > 1e-3)
+    .sort((p, q) => p[0] - q[0]);
+  const out: [number, number][] = [];
+  for (const r of sorted) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + 1e-3) last[1] = Math.max(last[1], r[1]);
+    else out.push([...r]);
+  }
+  return out;
+}
+
+/** Map a timeline time to its position after the ranges are removed (collapsed). */
+function remapTime(t: number, ranges: [number, number][]): number {
+  let removed = 0;
+  for (const [s, e] of ranges) {
+    if (t <= s) break;
+    if (t >= e) removed += e - s;
+    else { removed += t - s; break; }
+  }
+  return round(t - removed);
+}
+
+/** Sub-intervals of [ts,te] that survive after removing `ranges`. */
+function keptPieces(ts: number, te: number, ranges: [number, number][]): [number, number][] {
+  const pieces: [number, number][] = [];
+  let cur = ts;
+  for (const [s, e] of ranges) {
+    if (e <= ts || s >= te) continue;
+    const rs = Math.max(s, ts);
+    if (rs > cur) pieces.push([cur, rs]);
+    cur = Math.max(cur, Math.min(e, te));
+  }
+  if (cur < te - 1e-6) pieces.push([cur, te]);
+  return pieces;
+}
+
+/**
+ * Remove a set of timeline ranges and close the gaps — the engine behind
+ * "Remove silences" / "Remove fillers". Every item overlapping a range is clipped
+ * (and split if a range bisects it), its source in/out points are adjusted, and all
+ * surviving content (items, captions, overlays, markers) is shifted left so there's
+ * no gap. Linked A/V pairs split at the same boundaries and keep matching link
+ * groups, so dialogue and picture stay in sync.
+ */
+export function deleteTimeRanges(edl: EDL, rangesIn: [number, number][]): EDL {
+  const ranges = mergeRanges(rangesIn);
+  if (!ranges.length) return edl;
+  const next = clone(edl);
+
+  const newItems: EDLItem[] = [];
+  for (const it of next.items) {
+    const pieces = keptPieces(it.timeline_start, it.timeline_end, ranges);
+    const speed = it.speed || 1;
+    if (pieces.length === 1 && pieces[0][0] <= it.timeline_start + 1e-6 && pieces[0][1] >= it.timeline_end - 1e-6) {
+      it.timeline_start = remapTime(it.timeline_start, ranges);
+      it.timeline_end = remapTime(it.timeline_end, ranges);
+      newItems.push(it);
+      continue;
+    }
+    pieces.forEach(([a, b], i) => {
+      newItems.push({
+        ...it,
+        id: i === 0 ? it.id : uid("itm"),
+        in_point: round(it.in_point + (a - it.timeline_start) * speed),
+        out_point: round(it.in_point + (b - it.timeline_start) * speed),
+        timeline_start: remapTime(a, ranges),
+        timeline_end: remapTime(b, ranges),
+        // Keep linked pieces in sync: same originating group + piece index → same lg.
+        link_group_id: it.link_group_id ? `${it.link_group_id}__${i}` : null,
+        origin: it.origin === "auto" ? "user" : it.origin,
+      });
+    });
+  }
+  next.items = newItems;
+
+  // Remap captions (drop those fully inside a removed range), shifting word times.
+  const fullyInside = (s: number, e: number) =>
+    ranges.some(([rs, re]) => s >= rs - 1e-3 && e <= re + 1e-3);
+  next.captions = (next.captions ?? [])
+    .filter((c) => !fullyInside(c.timeline_start, c.timeline_end))
+    .map((c) => ({
+      ...c,
+      timeline_start: remapTime(c.timeline_start, ranges),
+      timeline_end: remapTime(c.timeline_end, ranges),
+      words: c.words.map((w) => ({ ...w, start: remapTime(w.start, ranges), end: remapTime(w.end, ranges) })),
+    }));
+
+  if (next.overlays) {
+    next.overlays = next.overlays.map((o) => ({
+      ...o,
+      timeline_start: remapTime(o.timeline_start, ranges),
+      timeline_end: remapTime(o.timeline_end, ranges),
+    }));
+  }
+  next.markers = next.markers.map((m) => ({ ...m, time: remapTime(m.time, ranges) }));
+
+  // Drop transitions whose endpoints no longer both exist.
+  const ids = new Set(newItems.map((i) => i.id));
+  next.transitions = next.transitions.filter((tr) => ids.has(tr.from_item) && ids.has(tr.to_item));
+
+  return recomputeDuration(next);
 }
 
 function recomputeDuration(edl: EDL): EDL {

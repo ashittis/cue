@@ -15,8 +15,11 @@ import { useTimelineStore } from "@/store/timeline";
 import { useEdlStore } from "@/store/edl";
 import { EditorToolbar } from "./EditorToolbar";
 import { SuggestionPanel } from "./SuggestionPanel";
+import { ClipInspector } from "./ClipInspector";
+import { OverlayInspector } from "./OverlayInspector";
+import { CleanupPanel } from "./CleanupPanel";
 
-type RightPanel = "intelligence" | "script" | "voice" | "log";
+type RightPanel = "intelligence" | "script" | "voice" | "log" | "cleanup";
 
 interface Props {
   video: ProjectVideo;
@@ -43,6 +46,8 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
   const resetEdl = useEdlStore((s) => s.reset);
   const edl = useEdlStore((s) => s.edl);
   const selectedSuggestionId = useEdlStore((s) => s.selectedSuggestionId);
+  const selectedItemId = useEdlStore((s) => s.selectedItemId);
+  const selectedOverlayId = useEdlStore((s) => s.selectedOverlayId);
 
   useEffect(() => {
     if (!useEdl) return;
@@ -59,6 +64,7 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
   const PANELS: { id: RightPanel; label: string }[] = [
     ...(pipelineType === "A" ? [{ id: "script" as RightPanel, label: "Script" }] : []),
     { id: "intelligence", label: "Intelligence" },
+    ...(pipelineType === "B" ? [{ id: "cleanup" as RightPanel, label: "Cleanup" }] : []),
     { id: "voice", label: "Voice" },
     { id: "log", label: "Log" },
   ];
@@ -266,6 +272,10 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
         <div style={{ width: 288, borderLeft: "1px solid var(--border-subtle)", flexShrink: 0, display: "flex", flexDirection: "column" }}>
           {useEdl && selectedSuggestionId ? (
             <SuggestionPanel video={video} />
+          ) : useEdl && selectedOverlayId ? (
+            <OverlayInspector />
+          ) : useEdl && selectedItemId ? (
+            <ClipInspector />
           ) : (
           <>
           {/* Right panel tabs */}
@@ -302,6 +312,9 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
             )}
             {rightPanel === "intelligence" && (
               <IntelligencePanel videoId={video.id} segment={selectedSegment} onRefresh={onRefresh} />
+            )}
+            {rightPanel === "cleanup" && (
+              <CleanupPanel videoId={video.id} />
             )}
             {rightPanel === "voice" && (
               <VoicePanel videoId={video.id} transcript={fullText} />

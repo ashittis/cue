@@ -174,6 +174,28 @@ async def list_versions(video_id: uuid.UUID, db: AsyncSession = Depends(get_db))
              "created_at": v.created_at.isoformat()} for v in res.scalars().all()]
 
 
+@router.get("/{video_id}/silences")
+async def get_silences(video_id: uuid.UUID, threshold: float = 0.6, db: AsyncSession = Depends(get_db)):
+    """Silent gap ranges (from transcript word timings) the editor can ripple-cut.
+    The cut itself is applied client-side as one EDL transform so it's undoable."""
+    from services.cleanup import silence_ranges
+    video = await _load_video(db, video_id)
+    ranges = silence_ranges(video.transcript, threshold=threshold)
+    removed = round(sum(b - a for a, b in ranges), 2)
+    return {"ranges": ranges, "count": len(ranges), "removed_seconds": removed}
+
+
+@router.get("/{video_id}/fillers")
+async def get_fillers(video_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Filler-word spans (um/uh/you-know/…) the editor can ripple-cut. Each carries
+    the matched word so the UI can let the user keep/drop individual hits."""
+    from services.cleanup import filler_ranges
+    video = await _load_video(db, video_id)
+    hits = filler_ranges(video.transcript)
+    removed = round(sum(h["end"] - h["start"] for h in hits), 2)
+    return {"fillers": hits, "count": len(hits), "removed_seconds": removed}
+
+
 @router.post("/{video_id}/proxy-render")
 async def proxy_render(video_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     """Kick off a debounced low-res preview render. Single-flight: a new request

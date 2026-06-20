@@ -16,8 +16,9 @@ import { useEdlStore } from "@/store/edl";
 import type { EDL, EDLItem } from "@/types/project";
 import {
   moveItem, trimItem, splitItem, liftDelete, rippleDelete, linkToggle,
-  setTransition, addMarker, setTrackFlag, snapTime, itemById, linkGroup,
+  setTransition, addMarker, setTrackFlag, snapTime, itemById, linkGroup, addOverlay,
 } from "@/lib/edl/ops";
+import { ClipFilmstrip, ClipWaveform } from "./ClipMedia";
 
 const LABEL_WIDTH = 96;
 const RULER_H = 26;
@@ -25,6 +26,7 @@ const SUGG_H = 30;
 const VIDEO_H = 46;
 const AUDIO_H = 38;
 const CAPTION_H = 26;
+const OVERLAY_H = 26;
 const HANDLE = 7;
 const SNAP_PX = 8;
 
@@ -68,9 +70,10 @@ interface DragState {
 
 export function Timeline() {
   const {
-    edl, zoom, setZoom, tool, snap, playhead, setPlayhead,
+    edl, videoId, zoom, setZoom, tool, snap, playhead, setPlayhead,
     selectedItemId, selectItem, selectedTransitionId, selectTransition, commit,
     selectedSuggestionId, selectSuggestion, selStart, selEnd, setSelection, generatingSuggestionId,
+    selectedOverlayId, selectOverlay,
   } = useEdlStore();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -243,7 +246,9 @@ export function Timeline() {
   for (const t of videoTracks) { laneY[t.id] = laneTop; laneTop += VIDEO_H; }
   for (const t of audioTracks) { laneY[t.id] = laneTop; laneTop += AUDIO_H; }
   const captionY = laneTop; laneTop += CAPTION_H;
+  const overlayY = laneTop; laneTop += OVERLAY_H;
   const totalH = laneTop + 2;
+  const overlays = edl.overlays ?? [];
 
   const selItem = selectedItemId ? itemById(edl, selectedItemId) : undefined;
   // Markers the user can still act on (approved → shown as v2 layers; rejected → hidden).
@@ -367,7 +372,14 @@ export function Timeline() {
                         boxShadow: selected ? "0 0 0 1px var(--accent-blue)" : undefined,
                       }}
                     >
-                      <span style={{ position: "absolute", top: 2, left: 5, fontSize: 8.5, fontWeight: 700, color: track.type === "audio" ? "var(--accent-teal)" : "#fff", textTransform: "uppercase", pointerEvents: "none", whiteSpace: "nowrap" }}>
+                      {/* Visual aid behind the label: filmstrip (video) / waveform (audio) */}
+                      {videoId && item.source_id && track.type === "video" && (
+                        <ClipFilmstrip videoId={videoId} item={item} height={h - 6} />
+                      )}
+                      {videoId && item.source_id && track.type === "audio" && (
+                        <ClipWaveform videoId={videoId} item={item} width={w} height={h - 6} color="var(--accent-teal)" />
+                      )}
+                      <span style={{ position: "absolute", top: 2, left: 5, fontSize: 8.5, fontWeight: 700, color: track.type === "audio" ? "var(--accent-teal)" : "#fff", textTransform: "uppercase", pointerEvents: "none", whiteSpace: "nowrap", textShadow: "0 1px 2px rgba(0,0,0,0.7)", zIndex: 1 }}>
                         {isInsert ? "◳ insert" : item.label}
                       </span>
                       {/* trim handles (select tool only) */}
@@ -418,6 +430,31 @@ export function Timeline() {
                   background: c.edited ? "rgba(0,212,168,0.18)" : "var(--elevated)", border: "1px solid var(--border-subtle)",
                   fontSize: 8, color: "var(--text-body)", padding: "0 4px", overflow: "hidden", whiteSpace: "nowrap", lineHeight: `${CAPTION_H - 8}px` }}>
                 {c.text}
+              </div>
+            );
+          })}
+
+          {/* Overlay (text/title) lane */}
+          <div style={{ position: "absolute", top: overlayY, left: 0, width: LABEL_WIDTH, height: OVERLAY_H, background: "var(--elevated)", borderRight: "1px solid var(--border-subtle)", borderTop: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", gap: 4, padding: "0 6px", zIndex: 2 }}>
+            <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", flex: 1 }}>TEXT</span>
+            <button title="Add text at playhead"
+              onClick={(e) => { e.stopPropagation(); commit((c) => addOverlay(c, playhead)); }}
+              style={{ width: 16, height: 16, fontSize: 11, lineHeight: 1, borderRadius: 3, cursor: "pointer", border: "1px solid var(--border-subtle)", background: "transparent", color: "var(--text-body)" }}>+</button>
+          </div>
+          <div style={{ position: "absolute", top: overlayY, left: LABEL_WIDTH, width: trackWidth, height: OVERLAY_H, background: "var(--bg-base)", borderTop: "1px solid var(--border-subtle)" }} />
+          {overlays.map((o) => {
+            const left = LABEL_WIDTH + px(o.timeline_start);
+            const w = Math.max(14, px(o.timeline_end - o.timeline_start));
+            const sel = o.id === selectedOverlayId;
+            return (
+              <div key={o.id}
+                onClick={(e) => { e.stopPropagation(); selectOverlay(o.id); }}
+                title={o.text}
+                style={{ position: "absolute", top: overlayY + 3, left, width: w, height: OVERLAY_H - 6, borderRadius: 3,
+                  background: sel ? "var(--accent-amber)" : "var(--elevated)", border: "1px solid var(--accent-amber)",
+                  display: "flex", alignItems: "center", gap: 3, padding: "0 5px", overflow: "hidden", cursor: "pointer", zIndex: 2 }}>
+                <span style={{ fontSize: 9, color: sel ? "#0A0A0F" : "var(--accent-amber)" }}>T</span>
+                <span style={{ fontSize: 8.5, color: sel ? "#0A0A0F" : "var(--text-body)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{o.text}</span>
               </div>
             );
           })}

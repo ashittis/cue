@@ -156,6 +156,23 @@ export interface EDLInsertMeta {
   source: string | null;
 }
 
+// Per-clip colour grade (Phase 3). All optional with neutral defaults so a clip
+// without a grade renders identically to before.
+export interface EDLColor {
+  brightness?: number; // -1..1, ffmpeg eq brightness, default 0
+  contrast?: number;   // 0..2, ffmpeg eq contrast, default 1
+  saturation?: number; // 0..3, ffmpeg eq saturation, default 1
+  preset?: string | null; // named look (warm/cool/mono/punch) layered on top
+}
+
+// Per-clip Ken Burns punch-in (Phase 7). Scales from→to over the clip duration.
+export interface EDLKenBurns {
+  from_scale: number; // e.g. 1.0
+  to_scale: number;   // e.g. 1.12
+  focus_x?: number;   // 0..1, default 0.5
+  focus_y?: number;   // 0..1, default 0.5
+}
+
 export interface EDLItem {
   id: string;
   track_id: string;
@@ -173,6 +190,12 @@ export interface EDLItem {
   reframe: EDLReframe | null;
   origin: ItemOrigin;
   insert_meta: EDLInsertMeta | null;
+  // Optional per-clip edit fields (additive; absent ⇒ neutral defaults at render).
+  volume?: number;        // audio gain multiplier, default 1 (Phase 2)
+  fade_in?: number;       // audio fade-in seconds, default 0 (Phase 2)
+  fade_out?: number;      // audio fade-out seconds, default 0 (Phase 2)
+  color?: EDLColor | null;       // colour grade (Phase 3)
+  ken_burns?: EDLKenBurns | null; // punch-in (Phase 7)
 }
 
 export interface EDLTransition {
@@ -231,6 +254,20 @@ export interface EDLSuggestion {
   approved_item_id: string | null; // the v2 item once approved (reject removes it)
 }
 
+// A manual text/title overlay (Phase 4) — distinct from word-level `captions`.
+// Position is normalized 0..1 (x,y = center) so it's resolution-independent.
+export interface EDLTextOverlay {
+  id: string;
+  text: string;
+  timeline_start: number;
+  timeline_end: number;
+  x: number;
+  y: number;
+  size: number;   // font size in px at a 1080-wide reference; render scales it
+  color: string;  // hex, e.g. "#ffffff"
+  bg: boolean;    // semi-transparent box behind the text for legibility
+}
+
 export interface EDL {
   version: number;
   revision: number;
@@ -246,6 +283,7 @@ export interface EDL {
   captions: EDLCaption[];
   markers: EDLMarker[];
   suggestions: EDLSuggestion[];
+  overlays?: EDLTextOverlay[]; // optional; absent on EDLs built before Phase 4
   meta: Record<string, unknown>;
 }
 

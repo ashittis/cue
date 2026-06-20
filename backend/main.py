@@ -25,6 +25,7 @@ from api.brief import router as brief_router
 from api.assemble import router as assemble_router
 from api.library import router as library_router
 from api.edl import router as edl_router
+from api.media import router as media_router
 
 
 @asynccontextmanager
@@ -62,6 +63,7 @@ app.include_router(brief_router, prefix="/api")
 app.include_router(assemble_router, prefix="/api")
 app.include_router(library_router, prefix="/api")
 app.include_router(edl_router, prefix="/api")
+app.include_router(media_router, prefix="/api")
 
 # Serve uploaded files
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)

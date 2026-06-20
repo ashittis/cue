@@ -78,6 +78,93 @@ def _transition_between(transitions: list[dict], from_id: str, to_id: str) -> Op
     return None
 
 
+# Named colour looks layered on top of the brightness/contrast/saturation grade.
+_COLOR_PRESETS = {
+    "warm": "eq=saturation=1.1,colorbalance=rs=0.06:gs=0.02:bs=-0.06",
+    "cool": "eq=saturation=1.05,colorbalance=rs=-0.06:gs=0.0:bs=0.08",
+    "mono": "hue=s=0",
+    "punch": "eq=contrast=1.15:saturation=1.25",
+}
+
+
+def _setpts_for(speed: float) -> str:
+    """Video PTS filter for a playback speed (1.0 → passthrough)."""
+    if abs(speed - 1.0) < 1e-3:
+        return "setpts=PTS-STARTPTS"
+    return f"setpts=(PTS-STARTPTS)/{speed:.4f}"
+
+
+def _atempo_chain(speed: float) -> str:
+    """Audio tempo chain; atempo only accepts 0.5–2.0, so decompose out-of-range."""
+    if abs(speed - 1.0) < 1e-3:
+        return ""
+    parts: list[str] = []
+    s = speed
+    while s > 2.0:
+        parts.append("atempo=2.0"); s /= 2.0
+    while s < 0.5:
+        parts.append("atempo=0.5"); s *= 2.0
+    parts.append(f"atempo={s:.4f}")
+    return ",".join(parts)
+
+
+def _color_filter(item: dict) -> str:
+    """eq grade + optional named preset, or "" when the clip has no grade."""
+    cg = item.get("color") or {}
+    if not cg:
+        return ""
+    b = float(cg.get("brightness", 0) or 0)
+    c = float(cg.get("contrast", 1) or 1)
+    s = float(cg.get("saturation", 1) or 1)
+    parts: list[str] = []
+    if abs(b) > 1e-3 or abs(c - 1) > 1e-3 or abs(s - 1) > 1e-3:
+        parts.append(f"eq=brightness={b:.3f}:contrast={c:.3f}:saturation={s:.3f}")
+    preset = cg.get("preset")
+    if preset and preset in _COLOR_PRESETS:
+        parts.append(_COLOR_PRESETS[preset])
+    return ",".join(parts)
+
+
+def _esc_path(p: str) -> str:
+    """Escape a path for use inside an ffmpeg filter value (Windows drive colon)."""
+    return p.replace("\\", "/").replace(":", "\\:")
+
+
+@functools.lru_cache(maxsize=1)
+def _font_arg() -> str:
+    """A `:fontfile='...'` clause for drawtext, or "" to fall back to fontconfig."""
+    for c in (
+        "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if os.path.exists(c):
+            return f":fontfile='{_esc_path(c)}'"
+    return ""
+
+
+def _ken_burns_filter(item: dict, W: int, H: int, length: float, fps: int) -> str:
+    """zoompan punch-in across the clip, or "" when no ken_burns is set. The clip is
+    already reframed to WxH before this, so we zoom within that frame."""
+    kb = item.get("ken_burns")
+    if not kb:
+        return ""
+    frm = float(kb.get("from_scale", 1.0) or 1.0)
+    to = float(kb.get("to_scale", 1.0) or 1.0)
+    if abs(to - frm) < 1e-3:
+        return ""
+    frames = max(1, int(length * fps))
+    fx = float(kb.get("focus_x", 0.5) or 0.5)
+    fy = float(kb.get("focus_y", 0.5) or 0.5)
+    # Linear ramp from→to over the clip; pan keeps the focus point centred.
+    zexpr = f"{frm}+({to}-{frm})*on/{frames}"
+    xexpr = f"(iw-iw/zoom)*{fx:.3f}"
+    yexpr = f"(ih-ih/zoom)*{fy:.3f}"
+    return (f"zoompan=z='{zexpr}':x='{xexpr}':y='{yexpr}':"
+            f"d=1:s={W}x{H}:fps={fps}")
+
+
 async def render_edl(video, spec: dict, settings, archetype: Optional[str],
                      intensity: float, proxy: bool = False) -> dict:
     from api.render import PLATFORM_SPECS
@@ -134,13 +221,20 @@ async def render_edl(video, spec: dict, settings, archetype: Optional[str],
         idx = get_input(p)
         in_pt = float(it.get("in_point", 0) or 0)
         out_pt = float(it.get("out_point", in_pt) or in_pt)
-        length = max(0.1, out_pt - in_pt)
+        speed = float(it.get("speed", 1) or 1)
+        length = max(0.1, (out_pt - in_pt) / speed)  # played length after speed
         rf = it.get("reframe") or {}
         rfk = reframe_filter(W, H, float(rf.get("focus_x", 0.5)), float(rf.get("focus_y", 0.5)))
-        fc.append(
-            f"[{idx}:v]trim={in_pt:.3f}:{out_pt:.3f},setpts=PTS-STARTPTS,{rfk},"
-            f"fps={FPS},format=yuv420p[v{k}]"
-        )
+        chain = [f"[{idx}:v]trim={in_pt:.3f}:{out_pt:.3f}", _setpts_for(speed)]
+        chain.append(rfk)
+        kbf = _ken_burns_filter(it, W, H, length, FPS)
+        if kbf:
+            chain.append(kbf)
+        cgf = _color_filter(it)
+        if cgf:
+            chain.append(cgf)
+        chain.append(f"fps={FPS},format=yuv420p[v{k}]")
+        fc.append(",".join(chain))
         base_segs.append((f"[v{k}]", length, it))
 
     # ── xfade chain across the base (mirrors assembly_b), tracking rendered pos ─
@@ -186,16 +280,21 @@ async def render_edl(video, spec: dict, settings, archetype: Optional[str],
         idx = get_input(p)
         in_pt = float(it.get("in_point", 0) or 0)
         out_pt = float(it.get("out_point", in_pt) or in_pt)
+        speed = float(it.get("speed", 1) or 1)
         start = to_rendered(float(it.get("timeline_start", 0) or 0))
-        end = start + max(0.3, out_pt - in_pt)
+        end = start + max(0.3, (out_pt - in_pt) / speed)
         rf = it.get("reframe") or {}
         rfk = reframe_filter(W, H, float(rf.get("focus_x", 0.5)), float(rf.get("focus_y", 0.5)))
         # Shift the insert's PTS so its frames land in the [start,end] window — without
         # this the overlay plays aligned to base t=0 and is already at EOF by `start`.
-        fc.append(
-            f"[{idx}:v]trim={in_pt:.3f}:{out_pt:.3f},setpts=PTS-STARTPTS+{start:.3f}/TB,{rfk},"
-            f"fps={FPS},format=yuv420p[ins{j}]"
-        )
+        spd = "" if abs(speed - 1.0) < 1e-3 else f"/{speed:.4f}"
+        chain = [f"[{idx}:v]trim={in_pt:.3f}:{out_pt:.3f}",
+                 f"setpts=(PTS-STARTPTS){spd}+{start:.3f}/TB", rfk]
+        cgf = _color_filter(it)
+        if cgf:
+            chain.append(cgf)
+        chain.append(f"fps={FPS},format=yuv420p[ins{j}]")
+        fc.append(",".join(chain))
         out = f"[ov{j}]"
         fc.append(f"{vlabel}[ins{j}]overlay=enable='between(t,{start:.3f},{end:.3f})':eof_action=pass{out}")
         vlabel = out
@@ -223,11 +322,24 @@ async def render_edl(video, spec: dict, settings, archetype: Optional[str],
             idx = get_input(p)
             in_pt = float(it.get("in_point", 0) or 0)
             out_pt = float(it.get("out_point", in_pt) or in_pt)
+            speed = float(it.get("speed", 1) or 1)
+            play_len = max(0.05, (out_pt - in_pt) / speed)
             delay_ms = int(max(0.0, audio_place(it)) * 1000)
-            fc.append(
-                f"[{idx}:a]atrim={in_pt:.3f}:{out_pt:.3f},asetpts=PTS-STARTPTS,"
-                f"adelay={delay_ms}|{delay_ms}[da{m}]"
-            )
+            chain = [f"[{idx}:a]atrim={in_pt:.3f}:{out_pt:.3f}", "asetpts=PTS-STARTPTS"]
+            tempo = _atempo_chain(speed)
+            if tempo:
+                chain.append(tempo)
+            vol = float(it.get("volume", 1) or 1)
+            if abs(vol - 1.0) > 1e-3:
+                chain.append(f"volume={vol:.3f}")
+            fi = float(it.get("fade_in", 0) or 0)
+            if fi > 0:
+                chain.append(f"afade=t=in:st=0:d={fi:.3f}")
+            fo = float(it.get("fade_out", 0) or 0)
+            if fo > 0:
+                chain.append(f"afade=t=out:st={max(0.0, play_len - fo):.3f}:d={fo:.3f}")
+            chain.append(f"adelay={delay_ms}|{delay_ms}[da{m}]")
+            fc.append(",".join(chain))
             alabels.append(f"[da{m}]")
         if len(alabels) == 1:
             fc.append(f"{alabels[0]}aresample=44100[dlg]")
@@ -276,6 +388,37 @@ async def render_edl(video, spec: dict, settings, archetype: Optional[str],
             final_video = "[vcap]"
     elif not proxy and caption_style in ("karaoke", "block"):
         logger.info("[assembly_edl] captions skipped — ffmpeg build lacks the 'ass' filter (no libass)")
+
+    # ── Text overlays (manual titles; applied to proxy + full so preview matches) ─
+    overlays = edl.get("overlays") or []
+    if overlays and _has_filter("drawtext"):
+        font = _font_arg()
+        out_dir2 = os.path.join(settings.UPLOAD_DIR, "renders")
+        os.makedirs(out_dir2, exist_ok=True)
+        for i, ov in enumerate(overlays):
+            text = (ov.get("text") or "").strip()
+            if not text:
+                continue
+            # textfile= sidesteps all drawtext text-escaping headaches.
+            tf = os.path.join(out_dir2, f"ovl_{video.id}_{i}.txt")
+            try:
+                with open(tf, "w", encoding="utf-8") as f:
+                    f.write(text)
+            except Exception:
+                continue
+            size = max(8, int(float(ov.get("size", 64) or 64) * W / 1080))
+            x = float(ov.get("x", 0.5) or 0.5)
+            y = float(ov.get("y", 0.5) or 0.5)
+            start = to_rendered(float(ov.get("timeline_start", 0) or 0))
+            end = to_rendered(float(ov.get("timeline_end", 0) or 0))
+            color = ov.get("color") or "#ffffff"
+            box = ":box=1:boxcolor=black@0.5:boxborderw=14" if ov.get("bg") else ""
+            d = (f"drawtext=textfile='{_esc_path(tf)}'{font}:fontsize={size}:fontcolor={color}:"
+                 f"x=(w*{x:.3f}-tw/2):y=(h*{y:.3f}-th/2){box}:"
+                 f"enable='between(t,{start:.3f},{end:.3f})'")
+            out = f"[ovl{i}]"
+            fc.append(f"{final_video}{d}{out}")
+            final_video = out
 
     # ── Run ffmpeg ────────────────────────────────────────────────────────────
     output_dir = os.path.join(settings.UPLOAD_DIR, "renders")
