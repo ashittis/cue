@@ -1,8 +1,11 @@
 "use client";
 
-import { SearchIcon, BellIcon } from "./icons";
+import { SearchIcon, BellIcon, SunIcon, MoonIcon } from "./icons";
+import { useTheme } from "./ThemeProvider";
 
 export function TopBar() {
+  const { theme, toggle } = useTheme();
+
   return (
     <header
       className="fixed top-0 right-0 flex items-center gap-1 px-5 z-30"
@@ -68,6 +71,27 @@ export function TopBar() {
         onMouseLeave={(e) => { e.currentTarget.style.opacity = "1"; }}
       >
         + Create
+      </button>
+
+      {/* Theme toggle */}
+      <button
+        onClick={toggle}
+        title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        aria-label="Toggle theme"
+        className="flex items-center justify-center transition-colors"
+        style={{
+          width: 28,
+          height: 28,
+          borderRadius: 6,
+          color: "var(--text-muted)",
+          backgroundColor: "transparent",
+          border: "none",
+          cursor: "pointer",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--elevated)"; e.currentTarget.style.color = "var(--text-primary)"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
+      >
+        {theme === "dark" ? <SunIcon size={14} /> : <MoonIcon size={14} />}
       </button>
 
       {/* Bell */}

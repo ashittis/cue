@@ -11,7 +11,7 @@ import { analyseVideo, analyseSelection } from "@/lib/api";
 export function EditorToolbar() {
   const {
     tool, setTool, snap, toggleSnap, undo, redo, past, future, dirty, origin, proxyRendering,
-    save, revertToAuto, videoId, selStart, selEnd, setSelection,
+    save, revertToAuto, videoId, selStart, selEnd, setSelection, brollProgress,
   } = useEdlStore();
   const [busy, setBusy] = useState(false);
   const [analysing, setAnalysing] = useState(false);
@@ -76,6 +76,11 @@ export function EditorToolbar() {
           border: "1px solid var(--border-subtle)", background: "transparent", color: "var(--text-muted)" }}>
         Revert to auto
       </button>
+      {brollProgress && (
+        <span style={{ fontSize: 10, color: "var(--accent-violet)" }}>
+          ✨ Generating b-roll {brollProgress.done}/{brollProgress.total}…
+        </span>
+      )}
       {proxyRendering && <span style={{ fontSize: 10, color: "var(--accent-amber)" }}>preview…</span>}
     </div>
   );

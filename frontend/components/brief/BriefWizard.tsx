@@ -62,6 +62,7 @@ const LOCALISATION_FIELDS = ["region", "regional_appearance", "wardrobe", "setti
 const DEFAULT_BY_PIPELINE: Record<PipelineType, string> = {
   A: "brand_marketing",
   B: "podcast_clip",
+  C: "podcast_clip",
 };
 
 function buildPatch(
@@ -90,18 +91,43 @@ function buildPatch(
 
 export function BriefWizard({ pipeline, step, onChange }: Props) {
   const [archetypes, setArchetypes] = useState<ArchetypeProfile[]>([]);
+  const [sequenceKeys, setSequenceKeys] = useState<string[]>([]);
   const [selected, setSelected] = useState<string>(DEFAULT_BY_PIPELINE[pipeline]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [intensity, setIntensity] = useState<number | null>(null);
   const [aiDisclosure, setAiDisclosure] = useState(true);
   const [watermark, setWatermark] = useState(false);
+  const [deliveryMode, setDeliveryMode] = useState<"voiceover" | "dialogue">("voiceover");
   const [error, setError] = useState("");
 
   useEffect(() => {
     getArchetypes()
-      .then((r) => setArchetypes(r.archetypes))
+      .then((r) => {
+        setArchetypes(r.archetypes);
+        setSequenceKeys(r.sequence_use_cases ?? []);
+      })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load archetypes"));
   }, []);
+
+  // Pipeline C shows the Sequence use-case picker (podcast / interview / …); A & B
+  // show the full archetype set.
+  const shown = useMemo(() => {
+    if (pipeline === "C" && sequenceKeys.length) {
+      return archetypes.filter((a) => sequenceKeys.includes(a.key));
+    }
+    return archetypes;
+  }, [archetypes, sequenceKeys, pipeline]);
+
+  // Keep the selection valid when the shown set changes (e.g. switching to C).
+  // Adjust-state-during-render keyed on the shown set so we don't loop.
+  const shownKey = shown.map((a) => a.key).join(",");
+  const [prevShownKey, setPrevShownKey] = useState("");
+  if (shownKey !== prevShownKey) {
+    setPrevShownKey(shownKey);
+    if (shown.length && !shown.some((a) => a.key === selected)) {
+      setSelected(shown[0].key);
+    }
+  }
 
   const active = useMemo(
     () => archetypes.find((a) => a.key === selected),
@@ -118,9 +144,12 @@ export function BriefWizard({ pipeline, step, onChange }: Props) {
   useEffect(() => {
     const patch = buildPatch(selected, intensity, values);
     patch.brand = { ...((patch.brand as Record<string, unknown>) || {}), ai_disclosure: aiDisclosure, watermark };
+    if (pipeline === "A") {
+      patch.output = { ...((patch.output as Record<string, unknown>) || {}), delivery_mode: deliveryMode };
+    }
     onChange({ archetype: selected, patch });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, values, intensity, aiDisclosure, watermark]);
+  }, [selected, values, intensity, aiDisclosure, watermark, deliveryMode]);
 
   const resolvedIntensity = intensity ?? active?.default_intensity ?? 0.5;
 
@@ -156,10 +185,10 @@ export function BriefWizard({ pipeline, step, onChange }: Props) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)" }}>
-          What are you making?
+          {pipeline === "C" ? "What kind of long-form is this?" : "What are you making?"}
         </label>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-          {archetypes.map((a) => (
+          {shown.map((a) => (
             <button
               key={a.key}
               type="button"
@@ -203,7 +232,10 @@ export function BriefWizard({ pipeline, step, onChange }: Props) {
         {fields.map(renderField)}
       </div>
 
-      {/* Localisation & casting — descriptive locale params, never profiling */}
+      {/* Localisation & casting — descriptive locale params, never profiling.
+          Not shown for Pipeline C (Sequence edits real uploaded footage, so there
+          is nothing to cast or localise). */}
+      {pipeline !== "C" && (
       <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }}>
         <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-body)", marginBottom: 4 }}>
           Localisation & casting
@@ -216,6 +248,42 @@ export function BriefWizard({ pipeline, step, onChange }: Props) {
           {LOCALISATION_FIELDS.map(renderField)}
         </div>
       </div>
+      )}
+
+      {/* Delivery mode — voiceover narration vs on-camera dialogue (Pipeline A only).
+          Drives the script voice and whether beats animate with lip-synced speech. */}
+      {pipeline === "A" && (
+        <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-body)", marginBottom: 8 }}>
+            How should the video be voiced?
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {([
+              { value: "voiceover", label: "Voiceover narration", hint: "Off-camera narration over the visuals" },
+              { value: "dialogue", label: "On-camera dialogue", hint: "Characters speak on camera (lip-synced)" },
+            ] as const).map((opt) => {
+              const on = deliveryMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setDeliveryMode(opt.value)}
+                  style={{
+                    flex: 1, padding: "10px 12px", borderRadius: 6, cursor: "pointer", fontSize: 11,
+                    textAlign: "left",
+                    background: on ? "var(--accent-blue)18" : "var(--elevated)",
+                    border: `1px solid ${on ? "var(--accent-blue)" : "var(--border-subtle)"}`,
+                    color: on ? "var(--accent-blue)" : "var(--text-muted)",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, marginBottom: 3 }}>{on ? "✓ " : ""}{opt.label}</div>
+                  <div style={{ fontSize: 10, lineHeight: 1.35, color: "var(--text-muted)" }}>{opt.hint}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* AI disclosure & watermark (v2 locale caution) */}
       <div style={{ display: "flex", gap: 8 }}>

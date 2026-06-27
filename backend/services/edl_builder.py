@@ -163,6 +163,133 @@ def merge_suggestions(edl: dict, segments, assets: Optional[list[dict]],
     return edl
 
 
+def _captions_for_window(transcript: dict, start: float, end: float,
+                         words_per_line: int, style: str) -> list[dict]:
+    """Word-level captions for a [start, end) window, SHIFTED to clip-local time
+    (so the clip timeline begins at 0). Transcript word times are ms (AssemblyAI)."""
+    words = (transcript or {}).get("words") or []
+    captions: list[dict] = []
+    chunk: list[dict] = []
+    ci = 0
+
+    def emit(c: list[dict]) -> None:
+        nonlocal ci
+        if not c:
+            return
+        captions.append({
+            "id": f"cap-{ci}",
+            "track_index": 0,
+            "text": " ".join(w["text"] for w in c),
+            "timeline_start": round(c[0]["start"], 3),
+            "timeline_end": round(c[-1]["end"], 3),
+            "words": c,
+            "style": style,
+            "edited": False,
+        })
+        ci += 1
+
+    for w in words:
+        txt = (w.get("text") or "").strip()
+        if not txt:
+            continue
+        ws = (w.get("start") or 0) / 1000.0
+        we = (w.get("end") or 0) / 1000.0
+        if we <= start or ws >= end:
+            continue
+        chunk.append({"text": txt,
+                      "start": round(max(0.0, ws - start), 3),
+                      "end": round(max(0.0, we - start), 3)})
+        if len(chunk) >= words_per_line:
+            emit(chunk); chunk = []
+    emit(chunk)
+    return captions
+
+
+def build_clip_edl(source_video, start: float, end: float, brief, settings) -> dict:
+    """Build a vertical, ready-to-render EDL for ONE discovered moment (Pipeline C).
+
+    The clip shares its parent's source file; the EDL trims it to [start, end] with a
+    single linked v1+a1 pair anchored at timeline 0, a centre reframe (landscape →
+    vertical), an optional punch-in, and clip-local captions sliced from the parent
+    transcript. The existing assembly_edl.render_edl() consumes this unchanged.
+    """
+    from services import archetypes
+
+    archetype = brief.archetype if brief else None
+    a = archetypes.get_archetype(archetype)
+    length = max(0.5, float(end) - float(start))
+
+    path = _disk(source_video.source_file_path, settings)
+    dur = probe_duration(path) if path else None
+    has_audio = probe_has_audio(path) if path else True
+    sources = [{
+        "id": "src-0", "kind": "source_file",
+        "url": source_video.source_file_path, "path": path,
+        "duration": round(dur, 3) if dur else None, "has_audio": has_audio,
+    }]
+
+    tracks = [
+        {"id": "trk-v2", "type": "video", "index": 1, "label": "V2 · Inserts",
+         "muted": False, "solo": False, "locked": False},
+        {"id": "trk-v1", "type": "video", "index": 0, "label": "V1",
+         "muted": False, "solo": False, "locked": False},
+        {"id": "trk-a1", "type": "audio", "index": 0, "label": "A1 · Dialogue",
+         "muted": False, "solo": False, "locked": False},
+        {"id": "trk-a2", "type": "audio", "index": 1, "label": "A2 · Music",
+         "muted": False, "solo": False, "locked": False},
+    ]
+
+    # Centre reframe to fill vertical; punch-in for archetypes that cut that way.
+    reframe = {"focus_x": 0.5, "focus_y": 0.5}
+    ken_burns = None
+    if a.get("cut_rhythm") == "punch_in":
+        ken_burns = {"from_scale": 1.0, "to_scale": 1.08, "focus_x": 0.5, "focus_y": 0.5}
+
+    common = {
+        "in_point": round(float(start), 3), "out_point": round(float(end), 3),
+        "timeline_start": 0.0, "timeline_end": round(length, 3),
+        "speed": 1.0, "link_group_id": "lg-0", "link_state": "linked", "enabled": True,
+        "label": "clip", "reframe": reframe, "origin": "auto", "insert_meta": None,
+    }
+    items = [{"id": "itm-v0", "track_id": "trk-v1", "source_id": "src-0",
+              "kind": "video", "ken_burns": ken_burns, **common}]
+    if has_audio:
+        items.append({"id": "itm-a0", "track_id": "trk-a1", "source_id": "src-0",
+                      "kind": "audio", **common})
+
+    style, wpl = archetypes.resolve_caption(archetype)
+    captions = _captions_for_window(source_video.transcript or {}, float(start), float(end), wpl, style)
+
+    intensity = archetypes.resolve_intensity(archetype, brief.intensity if brief else None)
+    platform = archetypes.resolve_platform(((brief.output or {}).get("platforms") or [None])[0] if brief else None)
+
+    return {
+        "version": EDL_SCHEMA_VERSION,
+        "revision": 0,
+        "origin": "auto",
+        "auto_signature": f"clip:{round(float(start), 3)}-{round(float(end), 3)}",
+        "duration": round(length, 3),
+        "fps": 30,
+        "frame": 1080,
+        "sources": sources,
+        "tracks": tracks,
+        "items": items,
+        "transitions": [],
+        "captions": captions,
+        "markers": [],
+        "suggestions": [],
+        "overlays": [],
+        "meta": {
+            "platform": platform,
+            "intensity": round(float(intensity), 3),
+            "archetype": archetype,
+            "source_mode": "sequence",
+            "beats": [],
+            "music": {},
+        },
+    }
+
+
 def build_edl(video, render_spec: dict, brief, settings,
               assets: Optional[list[dict]] = None) -> dict:
     """Build the auto EDL (revision 0, origin 'auto'). Pure/sync — call in an

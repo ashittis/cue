@@ -1,7 +1,9 @@
 """
 B-roll generation via Vertex AI Imagen 3 (primary) or OpenAI gpt-image-1 (fallback).
 Face/location consistency is handled via Face Authority text blocks in the prompt
-(Board21 pattern) — not via images.edit(), which requires RGBA masks.
+(Board21 pattern). When settings.REFERENCE_IMAGE_MODE is enabled, reference photos
+are additionally fed to a reference-conditioned model (gpt-image-1 images.edit or
+Imagen 3 subject-reference); both degrade to the text-only path on failure.
 Stubs return placeholder URLs when no API credentials are available.
 """
 
@@ -29,11 +31,21 @@ async def generate_broll_for_opportunity(
     Args:
         prompt: The composed prompt (from broll_prompt_composer, includes Face Authority blocks)
         bible_ctx: Legacy flat context dict (kept for compat)
-        reference_image_paths: Unused — kept for API compat. Consistency is
-            enforced via Face Authority text blocks in the prompt.
+        reference_image_paths: Character/location reference photos. Used for
+            consistency ONLY when settings.REFERENCE_IMAGE_MODE is enabled
+            ("openai_edit" or "imagen_subject"); otherwise ignored and consistency
+            relies on the Face Authority text blocks in the prompt.
     """
     gcp_project = settings.GOOGLE_CLOUD_PROJECT
     openai_key = settings.OPENAI_API_KEY
+    mode = (settings.REFERENCE_IMAGE_MODE or "off").lower()
+    refs = [p for p in (reference_image_paths or []) if p]
+
+    # Reference-conditioned paths (flagged). Each degrades to its text-only sibling.
+    if refs and mode == "openai_edit" and openai_key:
+        return await _generate_image_openai_edit(prompt, openai_key, refs)
+    if refs and mode == "imagen_subject" and gcp_project:
+        return await _generate_imagen_subject_ref(prompt, refs)
 
     if gcp_project:
         return await _generate_imagen(prompt)
@@ -42,6 +54,102 @@ async def generate_broll_for_opportunity(
     else:
         await asyncio.sleep(0.5)
         return STUB_IMAGE
+
+
+def _resolve_local(path: str) -> str:
+    """Map a /uploads/... URL to its on-disk path."""
+    if path.startswith("/uploads/"):
+        return os.path.join(settings.UPLOAD_DIR, path[len("/uploads/"):])
+    return path
+
+
+async def _save_png(data: bytes) -> str:
+    import aiofiles
+    filename = f"broll_{uuid.uuid4()}.png"
+    dest = os.path.join(settings.UPLOAD_DIR, "broll", filename)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    async with aiofiles.open(dest, "wb") as f:
+        await f.write(data)
+    return f"/uploads/broll/{filename}"
+
+
+async def _generate_image_openai_edit(prompt: str, api_key: str, ref_paths: list) -> str:
+    """Reference-conditioned generation via gpt-image-1 images.edit. Requires OpenAI
+    org verification — falls back to text-only generation on any failure."""
+    files = []
+    try:
+        from openai import AsyncOpenAI
+
+        for p in ref_paths[:4]:
+            local = _resolve_local(p)
+            if os.path.exists(local):
+                files.append(open(local, "rb"))
+        if not files:
+            return await _generate_image_openai(prompt, api_key)
+
+        client = AsyncOpenAI(api_key=api_key)
+        response = await client.images.edit(
+            model="gpt-image-1",
+            image=files,
+            prompt=prompt[:4000],
+            size="1024x1536",
+        )
+        img_data = response.data[0]
+        b64 = getattr(img_data, "b64_json", None)
+        if b64:
+            return await _save_png(base64.b64decode(b64))
+        url = getattr(img_data, "url", None)
+        if url:
+            return url
+        return STUB_IMAGE
+    except Exception as e:
+        logger.warning("[broll_gen] gpt-image-1 edit failed, falling back to text-only: %s", e)
+        return await _generate_image_openai(prompt, api_key)
+    finally:
+        for f in files:
+            try:
+                f.close()
+            except Exception:
+                pass
+
+
+async def _generate_imagen_subject_ref(prompt: str, ref_paths: list) -> str:
+    """Subject-referenced generation via Imagen 3 capability model. Best-effort —
+    falls back to text-only Imagen on any failure."""
+    try:
+        from google import genai
+        from google.genai import types
+
+        location = settings.GOOGLE_CLOUD_LOCATION or "us-central1"
+        if location == "global":
+            location = "us-central1"
+
+        local = _resolve_local(ref_paths[0])
+        with open(local, "rb") as f:
+            ref_bytes = f.read()
+
+        client = genai.Client(
+            vertexai=True, project=settings.GOOGLE_CLOUD_PROJECT, location=location)
+        ref_img = types.SubjectReferenceImage(
+            reference_id=1,
+            reference_image=types.Image(image_bytes=ref_bytes),
+            config=types.SubjectReferenceConfig(
+                subject_description="the referenced subject",
+                subject_type="SUBJECT_TYPE_PERSON",
+            ),
+        )
+        response = await asyncio.to_thread(
+            client.models.edit_image,
+            model="imagen-3.0-capability-001",
+            prompt=prompt[:2000],
+            reference_images=[ref_img],
+            config=types.EditImageConfig(number_of_images=1, aspect_ratio="9:16"),
+        )
+        image_bytes = response.generated_images[0].image.image_bytes
+        return await _save_png(image_bytes)
+    except Exception as e:
+        logger.warning("[broll_gen] Imagen subject-ref failed, falling back to text-only: %s", e)
+        return await _generate_imagen(prompt)
 
 
 async def _generate_imagen(prompt: str) -> str:

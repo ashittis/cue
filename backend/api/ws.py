@@ -26,11 +26,16 @@ async def video_ws(websocket: WebSocket, video_id: str):
 
     try:
         while True:
-            # Keep alive — client can send pings
-            data = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+            try:
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+            except asyncio.TimeoutError:
+                # Idle — don't drop the client. Send a keepalive ping and keep
+                # listening (renders can run for a while with no log events).
+                await websocket.send_text(json.dumps({"type": "ping"}))
+                continue
             if data == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
-    except (WebSocketDisconnect, asyncio.TimeoutError):
+    except WebSocketDisconnect:
         pass
     finally:
         _connections.get(video_id, set()).discard(websocket)

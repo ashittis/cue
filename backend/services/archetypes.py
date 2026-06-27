@@ -185,14 +185,117 @@ ARCHETYPES: dict[str, dict] = {
             "claim_strength": 1.0, "engagement": 0.6, "semantic_density": 0.4,
         },
     },
+    # ── Pipeline C (Sequence) use-cases ────────────────────────────────────────
+    # Each is a "discover the best self-contained moments in long-form footage"
+    # profile (hook is DISCOVERED, structure is a single self-contained moment).
+    # They differ in clip length, scoring emphasis, and caption density so an
+    # interview clips differently from a webinar. `podcast_clip` (above) is the
+    # sixth use-case and is reused as-is. SEQUENCE_USE_CASES lists the picker set.
+    "interview": {
+        "label": "Interview",
+        "summary": "Finds the sharpest answers and exchanges — a question landed, a strong reply.",
+        "hook": "discovered",
+        "structure": ["moment"],
+        "cta": "soft",
+        "cut_rhythm": "punch_in",
+        "default_pacing": "standard",
+        "default_intensity": 0.45,
+        "music_register": "light_bed",
+        "broll_strategy": "illustrative_insert",
+        "caption_density": "high",
+        "duration_range": [25, 75],
+        "style_preset": "documentary",
+        "intake_fields": ["topic_focus"],
+        "scoring_weights": {"self_contained": 1.0, "engagement": 0.7, "semantic_density": 0.6},
+    },
+    "webinar": {
+        "label": "Webinar / Talk",
+        "summary": "Finds the teachable nuggets — a crisp insight or framework worth lifting out.",
+        "hook": "discovered",
+        "structure": ["moment"],
+        "cta": "soft",
+        "cut_rhythm": "punch_in",
+        "default_pacing": "calm",
+        "default_intensity": 0.3,
+        "music_register": "subtle_bed",
+        "broll_strategy": "illustrative",
+        "caption_density": "very_high",
+        "duration_range": [30, 90],
+        "style_preset": "editorial",
+        "intake_fields": ["topic_focus"],
+        "scoring_weights": {"semantic_density": 1.0, "self_contained": 0.8, "engagement": 0.5},
+    },
+    "vlog": {
+        "label": "Vlog / Lifestyle",
+        "summary": "Finds the high-energy or emotional beats — the moments that pop on the feed.",
+        "hook": "discovered",
+        "structure": ["moment"],
+        "cta": "follow",
+        "cut_rhythm": "dynamic",
+        "default_pacing": "fast",
+        "default_intensity": 0.6,
+        "music_register": "narrative",
+        "broll_strategy": "cinematic",
+        "caption_density": "med",
+        "duration_range": [15, 45],
+        "style_preset": "cinematic",
+        "intake_fields": ["topic_focus"],
+        "scoring_weights": {"engagement": 1.0, "emotion": 0.6, "self_contained": 0.6},
+    },
+    "talking_head": {
+        "label": "Talking-head",
+        "summary": "Finds the single best take to camera — the most quotable, self-contained line.",
+        "hook": "discovered",
+        "structure": ["moment"],
+        "cta": "soft",
+        "cut_rhythm": "punch_in",
+        "default_pacing": "standard",
+        "default_intensity": 0.45,
+        "music_register": "light_bed",
+        "broll_strategy": "illustrative_insert",
+        "caption_density": "high",
+        "duration_range": [15, 60],
+        "style_preset": "documentary",
+        "intake_fields": ["topic_focus"],
+        "scoring_weights": {"self_contained": 1.0, "engagement": 0.6, "semantic_density": 0.6},
+    },
+    "product_demo": {
+        "label": "Product Demo",
+        "summary": "Finds the standout feature moments — a wow result or a clear before/after.",
+        "hook": "discovered",
+        "structure": ["moment"],
+        "cta": "soft",
+        "cut_rhythm": "fast",
+        "default_pacing": "fast",
+        "default_intensity": 0.6,
+        "music_register": "driving",
+        "broll_strategy": "product_feature",
+        "caption_density": "high",
+        "duration_range": [15, 45],
+        "style_preset": "product",
+        "intake_fields": ["product", "topic_focus"],
+        "scoring_weights": {"product_moment": 1.0, "self_contained": 0.7, "engagement": 0.6},
+    },
 }
+
+# The Sequence (Pipeline C) use-case picker — keys into ARCHETYPES above. These
+# are the only archetypes offered for source_mode == "sequence".
+SEQUENCE_USE_CASES = [
+    "podcast_clip", "interview", "webinar", "vlog", "talking_head", "product_demo",
+]
 
 # Extra intake fields contributed by the source shape (Pipeline B), per v2:
 # "Pick assemble (montage) and it asks for the occasion and the music vibe."
 SOURCE_MODE_FIELDS = {
     "generate": [],
+    # Cinematic is generate-family (idea → narrative → scenes → shots → video);
+    # same intake as generate, just a richer downstream pipeline.
+    "cinematic": [],
     "mine": ["topic_focus"],
     "assemble": ["occasion", "music_vibe"],
+    # Sequence asks which use-case so discovery can tune length + scoring, plus a
+    # focus to bias what counts as a clip-worthy moment.
+    "sequence": ["topic_focus"],
 }
 
 # caption_density → (ass_captions style, words-per-line)
@@ -249,6 +352,22 @@ def structure(key: Optional[str]) -> list[str]:
     return list(get_archetype(key).get("structure", []))
 
 
+def beat_bounds(key: Optional[str]) -> tuple[int, int]:
+    """How many storyboard beats this archetype may produce — a range, not a fixed
+    count, so the LLM can split a stage that needs room or drop one that doesn't apply
+    instead of forcing the same skeleton every generation. Honours an explicit
+    `beat_range` on the archetype; otherwise derives (len(structure), len+2)."""
+    a = get_archetype(key)
+    rng = a.get("beat_range")
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        lo, hi = int(rng[0]), int(rng[1])
+    else:
+        n = max(1, len(a.get("structure", [])) or 1)
+        lo, hi = n, n + 2
+    lo = max(1, lo)
+    return lo, max(lo, hi)
+
+
 def scoring_weights(key: Optional[str]) -> dict:
     return dict(get_archetype(key).get("scoring_weights", {}))
 
@@ -287,3 +406,17 @@ def resolve_platform(name: Optional[str]) -> str:
 
 def default_style_preset(key: Optional[str]) -> str:
     return get_archetype(key).get("style_preset", "cinematic")
+
+
+def sequence_use_cases() -> list[dict]:
+    """The Sequence (Pipeline C) use-case picker set — drives the intake form."""
+    return [{"key": k, **ARCHETYPES[k]} for k in SEQUENCE_USE_CASES if k in ARCHETYPES]
+
+
+def duration_range(key: Optional[str]) -> tuple[int, int]:
+    """Per-archetype clip-length window (seconds) used by clip discovery to size
+    each moment. Falls back to a sensible short-form range."""
+    rng = get_archetype(key).get("duration_range")
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        return int(rng[0]), int(rng[1])
+    return 15, 60

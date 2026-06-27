@@ -1,7 +1,7 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { ProjectBible, BibleCharacter, BibleLocation, BibleProp } from "@/types/project";
-import { api, uploadFile } from "@/lib/api";
+import { api, uploadFile, getProjectGenerations, deleteGeneration, type RenderGeneration } from "@/lib/api";
 import { PlusIcon } from "@/components/layout/icons";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function BiblePanel({ projectId, bible, onRefresh }: Props) {
-  const [tab, setTab] = useState<"style" | "characters" | "locations" | "props">("characters");
+  const [tab, setTab] = useState<"style" | "characters" | "locations" | "props" | "generations">("characters");
 
   return (
     <div style={{ display: "flex", height: "100%" }}>
@@ -24,7 +24,7 @@ export function BiblePanel({ projectId, bible, onRefresh }: Props) {
         padding: "16px 0",
         flexShrink: 0,
       }}>
-        {(["characters", "locations", "props", "style"] as const).map((t) => (
+        {(["characters", "locations", "props", "style", "generations"] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -62,6 +62,106 @@ export function BiblePanel({ projectId, bible, onRefresh }: Props) {
         {tab === "style" && (
           <StyleTab projectId={projectId} bible={bible} onRefresh={onRefresh} />
         )}
+        {tab === "generations" && (
+          <GenerationsTab projectId={projectId} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Generations (render history) ─────────────────────────────────────────────
+function GenerationsTab({ projectId }: { projectId: string }) {
+  const [gens, setGens] = useState<RenderGeneration[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getProjectGenerations(projectId)
+      .then((g) => !cancelled && setGens(g))
+      .catch(() => {})
+      .finally(() => !cancelled && setLoading(false));
+    return () => { cancelled = true; };
+  }, [projectId]);
+
+  async function remove(id: string) {
+    const prev = gens;
+    setDeletingId(id);
+    setGens((gs) => gs.filter((g) => g.id !== id));  // optimistic
+    try {
+      await deleteGeneration(id);
+    } catch {
+      setGens(prev);  // restore on failure
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  if (loading) return <div style={{ fontSize: 13, color: "var(--text-muted)" }}>Loading…</div>;
+  if (gens.length === 0)
+    return <div style={{ fontSize: 13, color: "var(--text-muted)" }}>No generations yet. Render a clip and it&apos;ll appear here.</div>;
+
+  return (
+    <div>
+      <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 14 }}>
+        Every clip you render is kept here — re-renders don&apos;t overwrite earlier ones.
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 14 }}>
+        {gens.map((g) => (
+          <div key={g.id} style={{
+            background: "var(--surface)", border: "1px solid var(--border-subtle)",
+            borderRadius: 10, overflow: "hidden",
+          }}>
+            <div style={{ aspectRatio: "9/16", background: "var(--elevated)", position: "relative" }}>
+              {g.status === "ready" && g.output_url ? (
+                <video
+                  src={g.output_url.startsWith("/") ? `${BASE}${g.output_url}` : g.output_url}
+                  controls preload="metadata"
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                <div style={{
+                  width: "100%", height: "100%", display: "flex", alignItems: "center",
+                  justifyContent: "center", fontSize: 11, color: "var(--destructive)", padding: 8, textAlign: "center",
+                }}>
+                  {g.error_message ? `Failed: ${g.error_message}` : "Render failed"}
+                </div>
+              )}
+            </div>
+            <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 3 }}>
+              <span style={{ fontSize: 11, color: "var(--text-primary)", textTransform: "capitalize" }}>
+                {(g.platform || "").replace(/_/g, " ")} · {g.caption_style || "no captions"}
+              </span>
+              <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                {g.created_at ? new Date(g.created_at).toLocaleString() : ""}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
+                {g.status === "ready" && g.output_url ? (
+                  <a
+                    href={g.output_url.startsWith("/") ? `${BASE}${g.output_url}` : g.output_url}
+                    download
+                    style={{ fontSize: 11, color: "var(--accent-blue)", textDecoration: "none" }}
+                  >
+                    ↓ Download
+                  </a>
+                ) : <span />}
+                <button
+                  onClick={() => remove(g.id)}
+                  disabled={deletingId === g.id}
+                  title="Delete this generation"
+                  style={{
+                    background: "none", border: "none", cursor: "pointer", padding: 0,
+                    fontSize: 11, color: "var(--text-muted)",
+                    opacity: deletingId === g.id ? 0.5 : 1,
+                  }}
+                >
+                  {deletingId === g.id ? "Deleting…" : "✕ Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

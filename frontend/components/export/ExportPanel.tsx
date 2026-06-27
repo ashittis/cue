@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { ProjectVideo } from "@/types/project";
-import { api, getBrief, updateBrief } from "@/lib/api";
+import { api, getBrief, updateBrief, createSchedule } from "@/lib/api";
+import { ScheduleModal } from "@/components/calendar/ScheduleModal";
+import { InstagramIcon } from "@/components/layout/icons";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 const PLATFORMS = [
-  { id: "instagram_reels", label: "Instagram Reels", icon: "📸", dims: "1080×1920 · 30fps · 90s max" },
+  { id: "instagram_reels", label: "Instagram Reels", icon: <InstagramIcon size={16} />, dims: "1080×1920 · 30fps · 90s max" },
   { id: "tiktok", label: "TikTok", icon: "🎵", dims: "1080×1920 · 30fps · 3min max" },
   { id: "youtube_shorts", label: "YouTube Shorts", icon: "▶", dims: "1080×1920 · 60fps · 60s max" },
   { id: "twitter", label: "Twitter / X", icon: "𝕏", dims: "1280×720 · 30fps · 140s max" },
@@ -32,6 +35,8 @@ export function ExportPanel({ video, onRefresh }: Props) {
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState("");
   const [intensity, setIntensity] = useState<number | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduled, setScheduled] = useState(false);
 
   // Load the brief's intensity (the SFX / transition aggressiveness dial)
   useEffect(() => {
@@ -82,7 +87,7 @@ export function ExportPanel({ video, onRefresh }: Props) {
   const canRender = hasContent && !rendering;
 
   return (
-    <div style={{ padding: "32px", maxWidth: 720, display: "flex", flexDirection: "column", gap: 28 }}>
+    <div style={{ height: "100%", overflowY: "auto", padding: "32px", maxWidth: 720, display: "flex", flexDirection: "column", gap: 28 }}>
 
       {/* Platform */}
       <Section title="Platform">
@@ -311,6 +316,92 @@ export function ExportPanel({ video, onRefresh }: Props) {
           </div>
         )}
       </Section>
+
+      {/* Schedule & publish — first-class for every pipeline. Available once a
+          render is ready; scheduled posts surface on the Calendar. */}
+      <Section title="Schedule & publish">
+        {scheduled ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{
+              padding: "12px 14px",
+              borderRadius: 8,
+              background: "rgba(77,124,254,0.08)",
+              border: "1px solid rgba(77,124,254,0.25)",
+              fontSize: 13,
+              color: "var(--accent-blue)",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}>
+              ✓ Scheduled — it&apos;s on your Calendar and will auto-publish at the chosen time.
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <Link
+                href="/calendar"
+                style={{
+                  background: "var(--accent-blue)", border: "none", borderRadius: 7,
+                  padding: "9px 18px", fontSize: 13, fontWeight: 600, color: "#fff",
+                  textDecoration: "none",
+                }}
+              >
+                View on Calendar →
+              </Link>
+              <button
+                onClick={() => { setScheduled(false); setScheduleOpen(true); }}
+                style={{
+                  background: "none", border: "1px solid var(--border-subtle)", borderRadius: 7,
+                  padding: "9px 18px", fontSize: 13, color: "var(--text-body)", cursor: "pointer",
+                }}
+              >
+                Schedule another
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+              Pick a platform and time — Cue queues the post and auto-publishes it. Scheduled
+              items appear on the <Link href="/calendar" style={{ color: "var(--accent-blue)", textDecoration: "none" }}>Calendar</Link>.
+            </div>
+            <button
+              onClick={() => setScheduleOpen(true)}
+              disabled={!isReady}
+              title={isReady ? "" : "Render this video first"}
+              style={{
+                alignSelf: "flex-start",
+                background: isReady ? "rgba(77,124,254,0.1)" : "var(--elevated)",
+                border: `1px solid ${isReady ? "var(--accent-blue)" : "var(--border-subtle)"}`,
+                borderRadius: 7,
+                padding: "9px 18px",
+                fontSize: 13,
+                fontWeight: 600,
+                color: isReady ? "var(--accent-blue)" : "var(--text-muted)",
+                cursor: isReady ? "pointer" : "not-allowed",
+              }}
+            >
+              📅 Schedule publish
+            </button>
+            {!isReady && (
+              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                Render this video above before scheduling.
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+
+      <ScheduleModal
+        open={scheduleOpen}
+        video={{
+          id: video.id,
+          project_id: video.project_id,
+          title: video.title,
+          status: video.status,
+          preview_url: video.preview_url,
+        }}
+        onClose={() => setScheduleOpen(false)}
+        onSubmit={async (input) => { await createSchedule(input); setScheduled(true); }}
+      />
     </div>
   );
 }

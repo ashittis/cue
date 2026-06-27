@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Sparkles, Upload, Film } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { PipelineCards } from "@/components/dashboard/PipelineCards";
 import { ProjectGrid } from "@/components/dashboard/ProjectGrid";
 import { StatsRow } from "@/components/dashboard/StatsRow";
+import { HeroBanner } from "@/components/dashboard/HeroBanner";
+import { BentoGrid, type BentoItem } from "@/components/ui/bento-grid";
 
 import { CreateProjectModal } from "@/components/projects/CreateProjectModal";
 import { api } from "@/lib/api";
-import { ProjectSummary } from "@/types/project";
+import { ProjectSummary, PipelineType } from "@/types/project";
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -28,6 +30,12 @@ function getDateLabel() {
 export default function DashboardPage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [showCreate, setShowCreate] = useState(false);
+  const [createPipeline, setCreatePipeline] = useState<PipelineType>("B");
+
+  function openCreate(pipeline: PipelineType = "B") {
+    setCreatePipeline(pipeline);
+    setShowCreate(true);
+  }
 
   async function load() {
     try {
@@ -45,65 +53,69 @@ export default function DashboardPage() {
     load();
   }
 
+  const pipelineItems: BentoItem[] = [
+    {
+      title: "Generate from idea",
+      meta: "Pipeline A",
+      description: "Type a prompt or paste a script — Cue builds the entire video from scratch.",
+      icon: <Sparkles className="w-4 h-4 text-violet-400" />,
+      status: "AI",
+      tags: ["Script", "Storyboard", "Voice"],
+      cta: "Start →",
+      accent: "139,92,246",
+      colSpan: 2,
+      hasPersistentHover: true,
+      onClick: () => openCreate("A"),
+    },
+    {
+      title: "Upload footage",
+      meta: "Pipeline B",
+      description: "Upload a raw video or podcast — Cue transcribes, scores, and edits it for you.",
+      icon: <Upload className="w-4 h-4 text-emerald-400" />,
+      status: "Edit",
+      tags: ["Transcribe", "Auto-edit"],
+      cta: "Upload →",
+      accent: "34,197,94",
+      onClick: () => openCreate("B"),
+    },
+    {
+      title: "Sequence to shorts",
+      meta: "Pipeline C",
+      description: "Drop a long podcast or stream — Cue finds the best moments and cuts each into a short.",
+      icon: <Film className="w-4 h-4 text-amber-400" />,
+      status: "Clip",
+      tags: ["Moments", "Shorts"],
+      cta: "Sequence →",
+      accent: "245,158,11",
+      colSpan: 2,
+      onClick: () => openCreate("C"),
+    },
+  ];
+
   return (
     <AppShell>
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 16 }}>
 
-        {/* Header — solid dark, no competing gradient */}
-        <div
-          style={{
-            borderRadius: 8,
-            padding: "20px 24px",
-            background: "var(--surface)",
-            border: "1px solid var(--border-subtle)",
-            boxShadow: "var(--card-shadow)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <div>
-            <p style={{ fontSize: 11, color: "var(--text-muted)", margin: "0 0 4px", fontWeight: 500, letterSpacing: "0.02em" }}>
-              {getDateLabel()}
-            </p>
-            <h1 style={{ fontSize: 20, fontWeight: 600, color: "var(--text-primary)", margin: 0, letterSpacing: "-0.02em" }}>
-              {getGreeting()}
-            </h1>
-          </div>
-
-          <button
-            onClick={() => setShowCreate(true)}
-            className="transition-colors"
-            style={{
-              height: 30, padding: "0 12px", borderRadius: 6,
-              fontSize: 12, fontWeight: 500,
-              color: "#fff", background: "var(--accent-blue)",
-              border: "none", cursor: "pointer",
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.opacity = "0.88"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.opacity = "1"; }}
-          >
-            + New Project
-          </button>
-        </div>
+        {/* Premium gradient hero */}
+        <HeroBanner greeting={getGreeting()} dateLabel={getDateLabel()} onNew={() => openCreate()} />
 
         {/* Stats */}
         <StatsRow projectCount={projects.length} />
 
-        {/* Pipelines */}
+        {/* Pipelines — rendered as a bento grid */}
         <div>
           <div style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", marginBottom: 8 }}>
             Start
           </div>
-          <PipelineCards onNew={() => setShowCreate(true)} />
+          <BentoGrid items={pipelineItems} />
         </div>
 
         {/* Recent projects */}
-        <ProjectGrid projects={projects} onNew={() => setShowCreate(true)} onDeleted={load} />
+        <ProjectGrid projects={projects} onNew={() => openCreate()} onDeleted={load} />
 
       </div>
 
-      <CreateProjectModal open={showCreate} onClose={handleModalClose} />
+      <CreateProjectModal open={showCreate} onClose={handleModalClose} initialPipeline={createPipeline} />
     </AppShell>
   );
 }

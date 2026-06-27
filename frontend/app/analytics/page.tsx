@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FolderOpen, Film, CheckCircle2, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { api } from "@/lib/api";
+import { PremiumCard } from "@/components/ui/premium-card";
+import { api, getPublishAnalytics } from "@/lib/api";
+import type { PublishAnalytics } from "@/types/project";
+import { PLATFORM_LABEL, STATUS_COLOR, STATUS_LABEL } from "@/components/calendar/platforms";
+import type { PublishStatus } from "@/types/project";
 
 interface Analytics {
   projects: { total: number; pipeline_a: number; pipeline_b: number };
@@ -55,6 +60,7 @@ function memoryValue(m: Memory): string {
 export default function AnalyticsPage() {
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
+  const [publish, setPublish] = useState<PublishAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
@@ -62,8 +68,9 @@ export default function AnalyticsPage() {
     Promise.all([
       api.get<Analytics>("/api/analytics"),
       api.get<Memory[]>("/api/memory"),
+      getPublishAnalytics().catch(() => null),
     ])
-      .then(([a, m]) => { setAnalytics(a); setMemories(m); })
+      .then(([a, m, p]) => { setAnalytics(a); setMemories(m); setPublish(p); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -82,10 +89,10 @@ export default function AnalyticsPage() {
   const totalProjects = a?.projects.total ?? 0;
 
   const statCards = [
-    { label: "Total projects", value: a?.projects.total ?? "—", color: "var(--accent-blue)" },
-    { label: "Total videos", value: a?.videos.total ?? "—", color: "var(--accent-violet)" },
-    { label: "Ready / exported", value: a?.videos.ready ?? "—", color: "var(--accent-teal)" },
-    { label: "Analysed videos", value: a?.videos.analysed ?? "—", color: "var(--accent-amber)" },
+    { label: "Total projects", value: a?.projects.total ?? "—", rgb: "79,124,255", Icon: FolderOpen },
+    { label: "Total videos", value: a?.videos.total ?? "—", rgb: "139,92,246", Icon: Film },
+    { label: "Ready / exported", value: a?.videos.ready ?? "—", rgb: "34,197,94", Icon: CheckCircle2 },
+    { label: "Analysed videos", value: a?.videos.analysed ?? "—", rgb: "245,158,11", Icon: Activity },
   ];
 
   const memoriesByCategory = memories.reduce<Record<string, Memory[]>>((acc, m) => {
@@ -108,17 +115,21 @@ export default function AnalyticsPage() {
         {/* Stat cards */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginBottom: 40 }}>
           {statCards.map((s) => (
-            <div key={s.label} style={{
-              background: "var(--surface)",
-              border: "1px solid var(--border-subtle)",
-              borderRadius: 10,
-              padding: "20px",
-            }}>
-              <div style={{ fontSize: 28, fontWeight: 700, color: s.color, marginBottom: 6 }}>
-                {loading ? "—" : s.value}
+            <PremiumCard key={s.label} accent={s.rgb}>
+              <div style={{ padding: 20 }}>
+                <div style={{
+                  width: 34, height: 34, borderRadius: 9, marginBottom: 14,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  background: `rgba(${s.rgb},0.15)`, border: `1px solid rgba(${s.rgb},0.32)`,
+                }}>
+                  <s.Icon className="w-4 h-4" style={{ color: `rgb(${s.rgb})` }} />
+                </div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: `rgb(${s.rgb})`, marginBottom: 6, letterSpacing: "-0.02em" }}>
+                  {loading ? "—" : s.value}
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{s.label}</div>
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{s.label}</div>
-            </div>
+            </PremiumCard>
           ))}
         </div>
 
@@ -211,6 +222,79 @@ export default function AnalyticsPage() {
             </div>
           </div>
         )}
+
+        {/* Publishing — Intelligence Calendar (analytics shell) */}
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border-subtle)", borderRadius: 10, marginBottom: 32 }}>
+          <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>Publishing</span>
+            <span style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 8 }}>
+              {publish?.total ?? 0} scheduled posts — {publish?.upcoming ?? 0} upcoming
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0 }}>
+            {/* Status breakdown */}
+            <div style={{ padding: "20px", borderRight: "1px solid var(--border-subtle)" }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)", marginBottom: 12 }}>Status</div>
+              {(["scheduled", "publishing", "published", "failed"] as PublishStatus[]).map((st) => (
+                <div key={st} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ width: 7, height: 7, borderRadius: "50%", background: STATUS_COLOR[st] }} />
+                    {STATUS_LABEL[st]}
+                  </span>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", fontFamily: "var(--font-ibm-mono, monospace)" }}>
+                    {publish?.by_status?.[st] ?? 0}
+                  </span>
+                </div>
+              ))}
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Publish success rate</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-teal)" }}>{pct(publish?.success_rate)}</span>
+              </div>
+            </div>
+
+            {/* Platform breakdown */}
+            <div style={{ padding: "20px" }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)", marginBottom: 12 }}>By platform</div>
+              {publish && Object.keys(publish.by_platform).length > 0 ? (
+                Object.entries(publish.by_platform).map(([plat, count]) => (
+                  <div key={plat} style={{ display: "flex", justifyContent: "space-between", marginBottom: 9 }}>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{PLATFORM_LABEL[plat] ?? plat}</span>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", fontFamily: "var(--font-ibm-mono, monospace)" }}>{count}</span>
+                  </div>
+                ))
+              ) : (
+                <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  Nothing scheduled yet. Use the Calendar to queue a rendered video.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Performance metrics — empty until a platform collector lands */}
+          <div style={{ padding: "16px 20px", borderTop: "1px solid var(--border-subtle)" }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)", marginBottom: 12 }}>Performance</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
+              {[
+                { label: "Views", v: publish?.performance.views },
+                { label: "Reach", v: publish?.performance.reach },
+                { label: "Watch time", v: publish?.performance.watch_time },
+                { label: "Completion", v: publish?.performance.completion_rate },
+                { label: "CTR", v: publish?.performance.ctr },
+              ].map((m) => (
+                <div key={m.label} style={{ background: "var(--elevated)", border: "1px solid var(--border-subtle)", borderRadius: 8, padding: "12px" }}>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "var(--text-muted)", marginBottom: 4 }}>
+                    {m.v == null ? "—" : String(m.v)}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{m.label}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 10 }}>
+              No performance data yet — connect a platform to start the feedback loop.
+            </div>
+          </div>
+        </div>
 
         {/* Creator Memory panel */}
         <div style={{ background: "var(--surface)", border: "1px solid var(--border-subtle)", borderRadius: 10, marginBottom: 32 }}>

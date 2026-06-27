@@ -99,6 +99,15 @@ export function ChevronRightIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function CalendarIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className} style={style}>
+      <rect x="2" y="3" width="12" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M2 6h12M5.5 2v2.5M10.5 2v2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function MoonIcon({ size = 16, className, style }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className} style={style}>
@@ -120,6 +129,18 @@ export function ArrowRightIcon({ size = 16, className, style }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className} style={style}>
       <path d="M3 8h10M9 5l4 3-4 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// Instagram glyph — rounded square + lens + flash dot. Uses currentColor so it
+// inherits the platform tint wherever it's placed.
+export function InstagramIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className} style={style}>
+      <rect x="2" y="2" width="12" height="12" rx="3.5" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="8" cy="8" r="2.7" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="11.4" cy="4.6" r="0.85" fill="currentColor" />
     </svg>
   );
 }

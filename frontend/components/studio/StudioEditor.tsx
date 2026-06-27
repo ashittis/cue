@@ -9,6 +9,7 @@ import { IntelligencePanel } from "./IntelligencePanel";
 import { ProcessingLog } from "./ProcessingLog";
 import { VoicePanel } from "./VoicePanel";
 import { ScriptGenerator } from "./ScriptGenerator";
+import { ClipStoryboardPanel } from "./ClipStoryboardPanel";
 import { ControlToggles } from "./ControlToggles";
 import { DurationSlider } from "./DurationSlider";
 import { useTimelineStore } from "@/store/timeline";
@@ -19,7 +20,7 @@ import { ClipInspector } from "./ClipInspector";
 import { OverlayInspector } from "./OverlayInspector";
 import { CleanupPanel } from "./CleanupPanel";
 
-type RightPanel = "intelligence" | "script" | "voice" | "log" | "cleanup";
+type RightPanel = "intelligence" | "script" | "voice" | "log" | "cleanup" | "clip";
 
 interface Props {
   video: ProjectVideo;
@@ -39,8 +40,10 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
   const selectedSegment = segments.find((s) => s.id === selectedSegmentId) ?? null;
   const fullText = video.transcript?.text ?? "";
 
-  // Pipeline B becomes the editable EDL editor once there's footage to edit.
-  const useEdl = pipelineType === "B" && (!!video.source_file_path || segments.length > 0);
+  // Pipeline B becomes the editable EDL editor once there's footage to edit; generated
+  // (cinematic) content opens in the same editor once its EDL exists (after render).
+  const useEdl = (pipelineType === "B" && (!!video.source_file_path || segments.length > 0))
+    || !!video.has_edl;
   const [showPreview, setShowPreview] = useState(useEdl);
   const loadEdl = useEdlStore((s) => s.load);
   const resetEdl = useEdlStore((s) => s.reset);
@@ -64,6 +67,7 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
   const PANELS: { id: RightPanel; label: string }[] = [
     ...(pipelineType === "A" ? [{ id: "script" as RightPanel, label: "Script" }] : []),
     { id: "intelligence", label: "Intelligence" },
+    ...(pipelineType === "B" ? [{ id: "clip" as RightPanel, label: "Storyboard" }] : []),
     ...(pipelineType === "B" ? [{ id: "cleanup" as RightPanel, label: "Cleanup" }] : []),
     { id: "voice", label: "Voice" },
     { id: "log", label: "Log" },
@@ -193,12 +197,13 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
       {/* 3-panel body */}
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
-        {/* Left: preview (EDL-synced player for B, legacy phone preview for A) */}
+        {/* Left: preview (EDL-synced player for B, phone preview for A — larger for A) */}
         {showPreview && (
-          <div style={{ width: 240, borderRight: "1px solid var(--border-subtle)", flexShrink: 0 }}>
+          <div style={{ width: pipelineType === "A" ? 400 : 240, borderRight: "1px solid var(--border-subtle)", flexShrink: 0 }}>
             {useEdl
               ? <PreviewPlayer video={video} />
-              : <PhonePreview video={video} onTimeUpdate={setCurrentTime} seekTo={seekTo} />}
+              : <PhonePreview video={video} onTimeUpdate={setCurrentTime} seekTo={seekTo}
+                  size={pipelineType === "A" ? { w: 320, h: 569 } : undefined} />}
           </div>
         )}
 
@@ -206,9 +211,13 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
         <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
           <div style={{ flex: 1, overflowY: "auto", padding: "16px" }}>
             {segments.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.7 }}>
-                No segments yet. The upload step will transcribe and analyse your video automatically.
-              </div>
+              pipelineType === "A" ? (
+                <StoryboardFilmstrip video={video} />
+              ) : (
+                <div style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.7 }}>
+                  No segments yet. The upload step will transcribe and analyse your video automatically.
+                </div>
+              )
             ) : (
               segments.map((seg) => (
                 <div
@@ -313,6 +322,9 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
             {rightPanel === "intelligence" && (
               <IntelligencePanel videoId={video.id} segment={selectedSegment} onRefresh={onRefresh} />
             )}
+            {rightPanel === "clip" && (
+              <ClipStoryboardPanel videoId={video.id} />
+            )}
             {rightPanel === "cleanup" && (
               <CleanupPanel videoId={video.id} />
             )}
@@ -334,6 +346,62 @@ export function StudioEditor({ video, onRefresh, pipelineType = "B" }: Props) {
 function EngagementDot({ score }: { score: number }) {
   const color = score > 0.75 ? "var(--accent-teal)" : score > 0.5 ? "var(--accent-amber)" : "var(--destructive)";
   return <div style={{ width: 6, height: 6, borderRadius: "50%", background: color }} />;
+}
+
+// Pipeline A has no transcript segments — show the generated storyboard frames
+// here instead of an empty "no segments" message.
+function StoryboardFilmstrip({ video }: { video: ProjectVideo }) {
+  const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
+  const rs = video.render_spec;
+  const images = rs?.storyboard_images ?? [];
+  type Beat = { beat?: string; text?: string; visual?: string };
+  const beats: Beat[] = ((rs?.script as { storyboard?: Beat[] } | undefined)?.storyboard) ?? [];
+
+  if (images.length === 0 && beats.length === 0) {
+    return (
+      <div style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.7 }}>
+        No storyboard yet. Use the <strong>Script</strong> panel to generate a script and frames —
+        they&apos;ll appear here.
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-muted)", marginBottom: 12 }}>
+        Storyboard · {beats.length || images.length} shots
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 14 }}>
+        {(beats.length ? beats : (images.map(() => ({})) as Beat[])).map((beat, i) => {
+          const img = images[i];
+          return (
+            <div key={i} style={{ background: "var(--surface)", border: "1px solid var(--border-subtle)", borderRadius: 10, overflow: "hidden" }}>
+              <div style={{ aspectRatio: "9/16", background: "var(--elevated)", position: "relative" }}>
+                {img ? (
+                  <img src={img.startsWith("/") ? `${base}${img}` : img} alt={beat.visual ?? `Shot ${i + 1}`}
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                ) : (
+                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: "var(--text-muted)" }}>
+                    no frame
+                  </div>
+                )}
+                {beat.beat && (
+                  <span style={{ position: "absolute", top: 6, left: 6, fontSize: 9, fontWeight: 700, textTransform: "uppercase", color: "#fff", background: "rgba(123,92,240,0.85)", borderRadius: 4, padding: "2px 6px" }}>
+                    {beat.beat}
+                  </span>
+                )}
+              </div>
+              {beat.text && (
+                <div style={{ padding: "7px 9px", fontSize: 11, color: "var(--text-body)", lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                  {beat.text}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function formatTime(s: number): string {

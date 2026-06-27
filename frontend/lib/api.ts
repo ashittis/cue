@@ -5,6 +5,12 @@ import type {
   EDL,
   EDLResponse,
   EDLSuggestion,
+  PublishSchedule,
+  PublishableVideo,
+  PublishAnalytics,
+  SocialPlatform,
+  SequenceClip,
+  SequenceClipsResponse,
 } from "@/types/project";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
@@ -79,6 +85,19 @@ export async function deleteProject(projectId: string): Promise<void> {
 // The studio's script/storyboard working state is persisted server-side so the
 // flow can be left and resumed exactly where it was (inputs, edited script,
 // reordered beats, generated images, current step).
+// Cinematic pipeline (Phase 1): the narrative spec expanded from the idea, before
+// the script. Stored at render_spec.narrative and carried in the script draft.
+export interface NarrativeSpec {
+  theme: string;
+  genre: string;
+  logline: string;
+  emotional_arc: string[];
+  target_duration: number;
+  structure: string;
+  tone_keywords: string[];
+  archetype?: string;
+}
+
 export interface ScriptDraft {
   idea: string;
   audience: string;
@@ -88,12 +107,16 @@ export interface ScriptDraft {
   full_script: string;
   storyboard: { beat: string; text: string; visual: string; duration: number }[];
   storyboard_images: (string | null)[];
+  narrative?: NarrativeSpec | null;
 }
 
 export interface ScriptDraftResponse {
   draft: ScriptDraft | null;
   script: { full_script?: string; storyboard?: ScriptDraft["storyboard"] } | null;
   storyboard_images: (string | null)[];
+  delivery_mode?: "voiceover" | "dialogue";
+  narrative?: NarrativeSpec | null;
+  source_mode?: string | null;
 }
 
 export async function getScriptDraft(videoId: string): Promise<ScriptDraftResponse> {
@@ -102,6 +125,254 @@ export async function getScriptDraft(videoId: string): Promise<ScriptDraftRespon
 
 export async function saveScriptDraft(videoId: string, draft: ScriptDraft): Promise<{ saved: boolean }> {
   return api.post(`/api/script/${videoId}/draft`, draft);
+}
+
+// Cinematic pipeline: expand the idea into a narrative spec before scripting.
+export async function generateNarrative(
+  videoId: string,
+  body: { idea: string; archetype?: string; target_duration?: number },
+): Promise<NarrativeSpec> {
+  return api.post<NarrativeSpec>(`/api/script/${videoId}/narrative`, body);
+}
+
+// Cinematic pipeline: Scene → Shot tree (Phase 2+).
+export interface CinematicShot {
+  id: string;
+  index: number;
+  scene_id: string;
+  shot_type: string;
+  camera_intent: string;
+  framing: string;
+  visual: string;
+  text: string;
+  speaker: string | null;
+  visible_characters: string[];
+  location: string;
+  est_duration: number;
+  locked_duration: number | null;
+  transition_in: string;
+  keyframe_a: string | null;
+  keyframe_b: string | null;
+  clip_url: string | null;
+  has_dialogue: boolean;
+  voice_url: string | null;
+  needs_review?: boolean;
+}
+
+export interface CinematicScene {
+  id: string;
+  index: number;
+  beat: string;
+  location: string;
+  characters: string[];
+  mood: string;
+  summary: string;
+  shots: CinematicShot[];
+}
+
+export interface CinematicPlan {
+  version: number;
+  timing_status: "estimated" | "audio_generated" | "locked";
+  scenes: CinematicScene[];
+  shot_plan: unknown[];
+}
+
+export async function planScenes(videoId: string, archetype?: string): Promise<CinematicPlan> {
+  return api.post<CinematicPlan>(`/api/script/${videoId}/plan-scenes`, { archetype });
+}
+
+export async function generateKeyframes(
+  videoId: string,
+): Promise<{ keyframes: (string | null)[]; needs_review: boolean[] }> {
+  return api.post(`/api/script/${videoId}/keyframes`, {});
+}
+
+export async function generateShotClips(
+  videoId: string,
+): Promise<{ status: string; clips: (string | null)[] }> {
+  return api.post(`/api/script/${videoId}/shot-clips`, {});
+}
+
+export async function lockTiming(
+  videoId: string,
+  voiceId = "Rachel",
+): Promise<{ timing_status: string; duration: number; shot_plan: unknown[] }> {
+  return api.post(`/api/script/${videoId}/lock-timing`, { voice_id: voiceId });
+}
+
+// ── Pipeline B — clip → storyboard (Gemini watches the selected clip) ─────────
+export interface StoryboardBeat {
+  beat: string;
+  text: string;
+  visual: string;
+  duration: number;
+}
+
+export interface AnalyseClipResponse {
+  storyboard: StoryboardBeat[];
+  transcript: string;
+  full_script: string;
+  archetype: string;
+}
+
+// Gemini transcribes the selected clip and turns it into an archetype storyboard.
+export async function analyseClip(
+  videoId: string,
+  window?: { start?: number; end?: number; archetype?: string },
+): Promise<AnalyseClipResponse> {
+  return api.post<AnalyseClipResponse>(`/api/script/${videoId}/analyse-clip`, window ?? {});
+}
+
+// Generate one image per storyboard beat (shared with the Pipeline A image step).
+export async function generateStoryboardImages(
+  videoId: string,
+  beats: StoryboardBeat[],
+): Promise<{ image_urls: (string | null)[]; needs_review?: boolean[] }> {
+  return api.post(`/api/script/${videoId}/storyboard-images`, { beats });
+}
+
+// ── Character & Prop Bible — cast review (Pipeline A) ─────────────────────────
+export type CastKind = "character" | "location" | "prop";
+
+export interface CastEntity {
+  id: string;
+  name: string;
+  description: string | null;
+  profile?: Record<string, unknown> | null;
+  source: string | null;
+  reference_url: string | null;
+}
+
+export interface CastResponse {
+  characters: CastEntity[];
+  locations: CastEntity[];
+  props: CastEntity[];
+  added?: { characters: number; locations: number; props: number };
+}
+
+export async function extractCast(videoId: string): Promise<CastResponse> {
+  return api.post<CastResponse>(`/api/script/${videoId}/extract-cast`, {});
+}
+
+export async function getCast(videoId: string): Promise<CastResponse> {
+  return api.get<CastResponse>(`/api/script/${videoId}/cast`);
+}
+
+export async function generateCastReferences(
+  videoId: string,
+): Promise<{ status: string; pending: number }> {
+  return api.post(`/api/script/${videoId}/cast/generate-references`, {});
+}
+
+export async function patchCastEntity(
+  videoId: string,
+  kind: CastKind,
+  entityId: string,
+  patch: { name?: string; description?: string },
+): Promise<{ ok: boolean }> {
+  return api.patch(`/api/script/${videoId}/cast/${kind}/${entityId}`, patch);
+}
+
+export async function regenerateCastReference(
+  videoId: string,
+  kind: CastKind,
+  entityId: string,
+): Promise<{ reference_url: string; profile: unknown }> {
+  return api.post(`/api/script/${videoId}/cast/${kind}/${entityId}/regenerate`, {});
+}
+
+// ── Render history (Bible → Generations) ─────────────────────────────────────
+export interface RenderGeneration {
+  id: string;
+  video_id: string;
+  platform: string | null;
+  caption_style: string | null;
+  output_url: string | null;
+  status: "ready" | "error";
+  error_message: string | null;
+  created_at: string | null;
+}
+
+export async function getProjectGenerations(projectId: string): Promise<RenderGeneration[]> {
+  return api.get<RenderGeneration[]>(`/api/render/project/${projectId}/generations`);
+}
+
+// Delete one render generation from the Bible → Generations history.
+export async function deleteGeneration(generationId: string): Promise<void> {
+  return api.delete(`/api/render/generation/${generationId}`);
+}
+
+// ── Intelligence Calendar — publish scheduling ───────────────────────────────
+export async function getPublishableVideos(projectId?: string): Promise<PublishableVideo[]> {
+  const q = projectId ? `?project_id=${projectId}` : "";
+  return api.get<PublishableVideo[]>(`/api/publish/publishable-videos${q}`);
+}
+
+export async function listSchedules(params?: {
+  projectId?: string;
+  from?: string;
+  to?: string;
+}): Promise<PublishSchedule[]> {
+  const qs = new URLSearchParams();
+  if (params?.projectId) qs.set("project_id", params.projectId);
+  if (params?.from) qs.set("from", params.from);
+  if (params?.to) qs.set("to", params.to);
+  const q = qs.toString();
+  return api.get<PublishSchedule[]>(`/api/publish/schedules${q ? `?${q}` : ""}`);
+}
+
+export async function createSchedule(body: {
+  video_id: string;
+  platform: SocialPlatform;
+  scheduled_at: string; // ISO 8601
+  caption?: string | null;
+  hashtags?: string | null;
+}): Promise<PublishSchedule> {
+  return api.post<PublishSchedule>("/api/publish/schedule", body);
+}
+
+export async function updateSchedule(
+  scheduleId: string,
+  patch: Partial<Pick<PublishSchedule, "platform" | "scheduled_at" | "caption" | "hashtags">>,
+): Promise<PublishSchedule> {
+  return api.patch<PublishSchedule>(`/api/publish/schedule/${scheduleId}`, patch);
+}
+
+export async function cancelSchedule(scheduleId: string): Promise<PublishSchedule> {
+  return api.delete(`/api/publish/schedule/${scheduleId}`) as unknown as Promise<PublishSchedule>;
+}
+
+export async function publishNow(scheduleId: string): Promise<PublishSchedule> {
+  return api.post<PublishSchedule>(`/api/publish/schedule/${scheduleId}/publish-now`, {});
+}
+
+export async function getPublishAnalytics(projectId?: string): Promise<PublishAnalytics> {
+  const q = projectId ? `?project_id=${projectId}` : "";
+  return api.get<PublishAnalytics>(`/api/publish/analytics${q}`);
+}
+
+// ── Settings — connected social accounts ─────────────────────────────────────
+export interface SocialAccount {
+  platform: SocialPlatform;
+  handle: string;
+  display_name: string | null;
+  status: string;
+  connected_at: string;
+}
+
+export async function listSocialAccounts(): Promise<SocialAccount[]> {
+  return api.get<SocialAccount[]>("/api/accounts/social");
+}
+
+export async function connectSocialAccount(
+  platform: SocialPlatform,
+  body: { handle: string; display_name?: string | null },
+): Promise<SocialAccount> {
+  return api.put<SocialAccount>(`/api/accounts/social/${platform}`, body);
+}
+
+export async function disconnectSocialAccount(platform: SocialPlatform): Promise<void> {
+  await api.delete(`/api/accounts/social/${platform}`);
 }
 
 export async function uploadFile(path: string, file: File): Promise<unknown> {
@@ -199,6 +470,31 @@ export async function analyseSelection(
 
 export async function getSuggestions(videoId: string): Promise<{ suggestions: EDLSuggestion[] }> {
   return api.get(`/api/edl/${videoId}/suggestions`);
+}
+
+// ── Pipeline C (Sequence) — discover + curate clips ──────────────────────────
+// startDiscovery kicks off the background job (transcribe → analyse → discover →
+// auto-edit each moment). Progress + per-clip results arrive over /ws/{videoId}
+// ({type:"progress"}, {type:"clip_ready"}, {type:"discovery_done"}); poll
+// getSequenceClips as a fallback. The clip id is a child video — open it in the
+// existing EDL studio to tweak.
+export async function startDiscovery(
+  videoId: string,
+  maxClips = 30,
+): Promise<{ status: string; video_id: string }> {
+  return api.post(`/api/sequence/${videoId}/discover`, { max_clips: maxClips });
+}
+
+export async function getSequenceClips(videoId: string): Promise<SequenceClipsResponse> {
+  return api.get<SequenceClipsResponse>(`/api/sequence/${videoId}/clips`);
+}
+
+export async function setClipKept(clipId: string, kept: boolean): Promise<SequenceClip> {
+  return api.patch<SequenceClip>(`/api/sequence/clip/${clipId}`, { kept });
+}
+
+export async function deleteSequenceClip(clipId: string): Promise<void> {
+  await api.delete(`/api/sequence/clip/${clipId}`);
 }
 
 // ── Timeline visual aids (filmstrips + waveforms) ─────────────────────────────

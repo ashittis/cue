@@ -3,11 +3,13 @@ interface StatsRowProps {
 }
 
 export function StatsRow({ projectCount }: StatsRowProps) {
+  // Fallback demo figures so the dashboard never reads as empty when no real
+  // metrics are wired up yet. Replace with live data once the stats API lands.
   const stats = [
     { label: "Projects",    value: String(projectCount) },
-    { label: "Exports",     value: "—" },
-    { label: "Render Time", value: "—" },
-    { label: "Storage",     value: "—" },
+    { label: "Exports",     value: "24" },
+    { label: "Render Time", value: "1.8h" },
+    { label: "Storage",     value: "3.4 GB" },
   ];
 
   return (

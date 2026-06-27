@@ -8,9 +8,11 @@ interface Props {
   video: ProjectVideo;
   onTimeUpdate?: (t: number) => void;
   seekTo?: number;
+  size?: { w: number; h: number };
 }
 
-export function PhonePreview({ video, onTimeUpdate, seekTo }: Props) {
+export function PhonePreview({ video, onTimeUpdate, seekTo, size }: Props) {
+  const { w: phoneW, h: phoneH } = size ?? { w: 200, h: 356 };
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
 
@@ -37,8 +39,8 @@ export function PhonePreview({ video, onTimeUpdate, seekTo }: Props) {
     }}>
       {/* Phone frame */}
       <div style={{
-        width: 200,
-        height: 356,
+        width: phoneW,
+        height: phoneH,
         background: "#1a1a1a",
         borderRadius: 24,
         border: "3px solid var(--border-strong)",

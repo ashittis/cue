@@ -26,6 +26,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(t);
     const root = document.documentElement;
     root.classList.toggle("light", t === "light");
+    // Also drive Tailwind's class-based `dark:` variant (see globals.css).
+    root.classList.toggle("dark", t === "dark");
     localStorage.setItem("cue-theme", t);
   }
 

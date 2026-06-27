@@ -1,96 +1,90 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ProjectSummary } from "@/types/project";
+import { Sparkles, Upload, Film, Trash2 } from "lucide-react";
+import { ProjectSummary, PipelineType } from "@/types/project";
 import { deleteProject } from "@/lib/api";
 import { StatusPill } from "../shared/StatusPill";
-import { MonoText } from "../shared/MonoText";
 import { Modal } from "../shared/Modal";
 import { PlusIcon } from "../layout/icons";
+import { PremiumCard } from "@/components/ui/premium-card";
+
+// Deterministic accent per project so the grid has color without being noisy.
+const CARD_ACCENTS = ["139,92,246", "79,124,255", "34,197,94", "245,158,11", "236,72,153", "34,211,238"];
+function accentFor(id: string) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return CARD_ACCENTS[h % CARD_ACCENTS.length];
+}
+
+const PIPELINE_META: Record<PipelineType, { Icon: typeof Film; label: string }> = {
+  A: { Icon: Sparkles, label: "Script → Video" },
+  B: { Icon: Upload, label: "Footage → Reel" },
+  C: { Icon: Film, label: "Sequence → Shorts" },
+};
 
 function ProjectCard({ project, onDelete }: { project: ProjectSummary; onDelete: (p: ProjectSummary) => void }) {
+  const router = useRouter();
+  const rgb = accentFor(project.id);
+  const { Icon, label } = PIPELINE_META[project.pipeline_type] ?? PIPELINE_META.A;
+
   return (
-    <Link
-      href={`/projects/${project.id}`}
-      className="transition-colors"
-      style={{
-        position: "relative",
-        display: "block",
-        borderRadius: 8,
-        overflow: "hidden",
-        background: "var(--surface)",
-        border: "1px solid var(--border-subtle)",
-        boxShadow: "var(--card-shadow)",
-        textDecoration: "none",
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.backgroundColor = "var(--elevated)";
-        e.currentTarget.style.borderColor = "var(--border-strong)";
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.backgroundColor = "var(--surface)";
-        e.currentTarget.style.borderColor = "var(--border-subtle)";
-      }}
-    >
-      {/* Delete — stop navigation, open confirm */}
-      <button
-        title="Delete project"
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete(project); }}
-        style={{
-          position: "absolute",
-          top: 8,
-          right: 8,
-          zIndex: 2,
-          width: 26,
-          height: 26,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: 6,
-          border: "1px solid var(--border-subtle)",
-          background: "rgba(10,10,15,0.7)",
-          color: "var(--text-muted)",
-          fontSize: 13,
-          lineHeight: 1,
-          cursor: "pointer",
-        }}
-        onMouseEnter={(e) => { e.currentTarget.style.color = "var(--destructive)"; e.currentTarget.style.borderColor = "var(--destructive)"; }}
-        onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.borderColor = "var(--border-subtle)"; }}
-      >
-        🗑
-      </button>
-
-      {/* Thumbnail */}
-      <div style={{
-        width: "100%",
-        aspectRatio: "16/9",
-        background: "var(--elevated)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        overflow: "hidden",
-      }}>
-        {project.thumbnail_url ? (
-          <img src={project.thumbnail_url} alt={project.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-        ) : (
-          <span style={{ fontSize: 20, color: "var(--border-strong)", userSelect: "none" }}>▶</span>
-        )}
-      </div>
-
-      {/* Meta */}
-      <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 5 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)", lineHeight: 1.3, letterSpacing: "-0.01em" }}>
-            {project.name}
-          </span>
-          <StatusPill status={project.status} />
+    <PremiumCard accent={rgb} onClick={() => router.push(`/projects/${project.id}`)}>
+      <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+        {/* Header — icon badge + status / delete */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{
+            width: 34, height: 34, borderRadius: 9,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: `rgba(${rgb},0.15)`, border: `1px solid rgba(${rgb},0.32)`,
+          }}>
+            <Icon className="w-4 h-4" style={{ color: `rgb(${rgb})` }} />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <StatusPill status={project.status} />
+            <button
+              title="Delete project"
+              onClick={(e) => { e.stopPropagation(); onDelete(project); }}
+              className="opacity-0 group-hover:opacity-100 transition-opacity"
+              style={{
+                width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center",
+                borderRadius: 6, border: "1px solid var(--border-subtle)", background: "var(--elevated)",
+                color: "var(--text-muted)", cursor: "pointer",
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = "var(--destructive)"; e.currentTarget.style.borderColor = "var(--destructive)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.borderColor = "var(--border-subtle)"; }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
-        <MonoText>
-          {project.video_count} video{project.video_count !== 1 ? "s" : ""}
-        </MonoText>
+
+        {/* Title + meta */}
+        <div>
+          <h3 style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", margin: 0, letterSpacing: "-0.01em" }}>
+            {project.name}
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
+              {project.video_count} video{project.video_count !== 1 ? "s" : ""}
+            </span>
+          </h3>
+          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0" }}>{label}</p>
+        </div>
+
+        {/* Tags + hover cta */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{
+            fontSize: 11, padding: "2px 8px", borderRadius: 6,
+            background: `rgba(${rgb},0.12)`, color: `rgb(${rgb})`, fontWeight: 500,
+          }}>
+            Pipeline {project.pipeline_type}
+          </span>
+          <span className="opacity-0 group-hover:opacity-100 transition-opacity" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            Open →
+          </span>
+        </div>
       </div>
-    </Link>
+    </PremiumCard>
   );
 }
 

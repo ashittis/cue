@@ -71,6 +71,36 @@ def build_character_ref_map(bible: ProjectBible, prompt: str) -> Dict[str, List[
     return ref_map
 
 
+def ref_map_from_names(bible: ProjectBible, names: List[str]) -> Dict[str, List[str]]:
+    """Build a character ref map from an EXPLICIT name list (e.g. a per-beat
+    visibility mapping), instead of substring-scanning prompt text.
+
+    Unlike build_character_ref_map, characters with no photos are still included
+    (with an empty path list) so the composer emits their Face Authority text block
+    even before a reference image exists — the canonical-text-profile mechanism.
+    """
+    chars = getattr(bible, "characters", []) or []
+    ref_map: Dict[str, List[str]] = {}
+    for name in names:
+        char = next((c for c in chars if _names_match(c.name, name)), None)
+        if char:
+            ref_map[char.name] = _photo_paths_for_character(char)
+    return ref_map
+
+
+def location_map_from_names(bible: ProjectBible, names: List[str]) -> Dict[str, str]:
+    """Build a location ref map from an explicit name list. Locations with no photo
+    map to "" so the composer still emits their Location Authority text block."""
+    locations = getattr(bible, "locations", []) or []
+    loc_map: Dict[str, str] = {}
+    for name in names:
+        loc = next((l for l in locations if _names_match(l.name, name)), None)
+        if loc:
+            photos = getattr(loc, "photos", []) or []
+            loc_map[loc.name] = photos[0].storage_path if photos else ""
+    return loc_map
+
+
 def build_location_ref_map(bible: ProjectBible, prompt: str) -> Dict[str, str]:
     """Return {location_name: first_photo_path} for locations mentioned in prompt."""
     locations = getattr(bible, "locations", []) or []

@@ -86,6 +86,19 @@ async def _run_render(video_id: uuid.UUID, spec: dict) -> None:
         brand = (brief.brand if brief else None) or {}
 
         try:
+            # Cinematic generate path — build the EDL once from the locked shot plan,
+            # then fall through to the standard EDL render below. Gated strictly on the
+            # brief's source_mode so the legacy generate path (assemble_from_storyboard)
+            # is never affected. Must precede the source_file_path / sequence checks.
+            if (brief and brief.source_mode == "cinematic" and not video.edl
+                    and (rs.get("cinematic") or {}).get("scenes")):
+                from services.cinematic_edl import build_cinematic_edl
+                from sqlalchemy.orm.attributes import flag_modified
+                video.edl = await asyncio.to_thread(build_cinematic_edl, video, rs, brief, settings)
+                video.edl_version = 0
+                video.edl_origin = "auto"
+                flag_modified(video, "edl")
+
             if video.edl:
                 # Pipeline B editor — the EDL is the source of truth once it exists
                 # (mine, assemble, or user-edited). Renders the multi-track timeline
@@ -142,10 +155,23 @@ async def _run_render(video_id: uuid.UUID, spec: dict) -> None:
 
             video.preview_url = outputs[0] if outputs else None
             video.status = "ready"
+            # Append to render history so previous generations stay browsable.
+            from models.project import RenderGeneration
+            db.add(RenderGeneration(
+                video_id=video.id, project_id=video.project_id,
+                platform=spec.get("platform"), caption_style=spec.get("caption_style"),
+                output_url=video.preview_url, status="ready",
+            ))
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning("[render] Failed: %s", e)
             video.status = "error"
+            from models.project import RenderGeneration
+            db.add(RenderGeneration(
+                video_id=video.id, project_id=video.project_id,
+                platform=spec.get("platform"), caption_style=spec.get("caption_style"),
+                output_url=None, status="error", error_message=str(e)[:500],
+            ))
         await db.commit()
 
 
@@ -277,3 +303,55 @@ async def get_render_status(video_id: uuid.UUID, db: AsyncSession = Depends(get_
         "preview_url": video.preview_url,
         "render_spec": video.render_spec,
     }
+
+
+@router.get("/project/{project_id}/generations")
+async def list_project_generations(project_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """All render generations across the project's videos, newest first — backs the
+    Bible → Generations gallery."""
+    from models.project import RenderGeneration
+    result = await db.execute(
+        select(RenderGeneration)
+        .where(RenderGeneration.project_id == project_id)
+        .order_by(RenderGeneration.created_at.desc())
+    )
+    return [
+        {
+            "id": str(g.id),
+            "video_id": str(g.video_id),
+            "platform": g.platform,
+            "caption_style": g.caption_style,
+            "output_url": g.output_url,
+            "status": g.status,
+            "error_message": g.error_message,
+            "created_at": g.created_at.isoformat() if g.created_at else None,
+        }
+        for g in result.scalars().all()
+    ]
+
+
+@router.delete("/generation/{generation_id}")
+async def delete_generation(generation_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Delete a single render generation from the Bible → Generations history, and
+    best-effort remove its rendered file from disk."""
+    from models.project import RenderGeneration
+    from utils.config import settings
+
+    g = (await db.execute(
+        select(RenderGeneration).where(RenderGeneration.id == generation_id)
+    )).scalar_one_or_none()
+    if not g:
+        raise HTTPException(status_code=404, detail="Generation not found")
+
+    url = g.output_url
+    if url and url.startswith("/uploads/"):
+        path = os.path.join(settings.UPLOAD_DIR, url[len("/uploads/"):])
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass  # history row still goes; a leftover file is harmless
+
+    await db.delete(g)
+    await db.commit()
+    return {"ok": True}

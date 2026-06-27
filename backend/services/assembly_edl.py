@@ -39,6 +39,16 @@ logger = logging.getLogger(__name__)
 PROXY_W, PROXY_H = 540, 960
 
 
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+
+
+def _is_image(path: str) -> bool:
+    """Whether an input file is a still image (b-roll inserts are generated PNGs).
+    Stills must be fed with `-loop 1` or ffmpeg decodes a single frame and the
+    overlay flashes for one frame instead of spanning its window."""
+    return os.path.splitext(path or "")[1].lower() in _IMAGE_EXTS
+
+
 @functools.lru_cache(maxsize=16)
 def _has_filter(name: str) -> bool:
     """Whether this ffmpeg build exposes a given filter (e.g. 'ass' needs libass).
@@ -351,7 +361,13 @@ async def render_edl(video, spec: dict, settings, archetype: Optional[str],
     # ── Build the input list (now that all item inputs are known) ─────────────
     inputs: list[str] = []
     for p in input_paths:
-        inputs += ["-i", p]
+        # Still-image inserts (generated b-roll PNGs) must loop, or ffmpeg decodes a
+        # single frame and the overlay flashes for one frame instead of spanning its
+        # window. The `trim` filter bounds the looped stream to the item length.
+        if _is_image(p):
+            inputs += ["-loop", "1", "-i", p]
+        else:
+            inputs += ["-i", p]
 
     # Music bed (looped) is a special appended input so -stream_loop applies.
     music = select_music(archetype, [], intensity, edl.get("meta", {}).get("beats"),

@@ -11,3 +11,5 @@ httpx==0.28.1
 aiofiles==24.1.0
 openai==1.57.0
 google-genai>=1.0.0
+google-cloud-storage>=2.18.0
+apscheduler==3.10.4

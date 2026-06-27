@@ -71,7 +71,7 @@ async def create_project(body: ProjectCreate, db: AsyncSession = Depends(get_db)
     db.add(bible)
 
     # Create the Creative Brief (Layer 0). Defaults source_mode from pipeline type.
-    default_source = "generate" if body.pipeline_type == "A" else "mine"
+    default_source = {"A": "generate", "C": "sequence"}.get(body.pipeline_type, "mine")
     brief = CreativeBrief(
         project_id=project.id,
         archetype=body.archetype or "brand_marketing",
@@ -138,8 +138,14 @@ async def get_project_detail(project_id: uuid.UUID, db: AsyncSession = Depends(g
                 "transcript": v.transcript,
                 "segments": v.segments,
                 "render_spec": v.render_spec,
+                # Lets the studio open generated (cinematic) content in the Timeline
+                # NLE once its EDL has been built at render time.
+                "has_edl": v.edl is not None,
             }
+            # Discovered Sequence clips (parent_video_id set) are not top-level
+            # slots — they surface through the Sequence clip gallery, not here.
             for v in sorted(project.videos, key=lambda v: v.position)
+            if v.parent_video_id is None
         ],
     }
 

@@ -4,16 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.database import get_db
-from models.project import (
-    ProjectVideo, ProjectBible, CreativeBrief,
-    BibleCharacter, BibleCharacterPhoto,
-    BibleLocation, BibleLocationPhoto,
-)
+from models.project import ProjectVideo
+from api._bible_loader import fetch_bible as _fetch_bible, fetch_brief as _fetch_brief
 from services.broll_prompt_composer import compose_broll_prompt
 from services.broll_generator import generate_broll_for_opportunity
 from services.vision_qc import validate_shot, QCResult
@@ -21,28 +17,6 @@ from services.campaign_continuity import update_character_state
 from services.bible_ref_builder import build_character_profiles_for_qc, build_character_ref_map
 
 router = APIRouter(prefix="/broll", tags=["broll"])
-
-_BIBLE_LOAD = [
-    selectinload(ProjectBible.characters).selectinload(BibleCharacter.photos),
-    selectinload(ProjectBible.locations).selectinload(BibleLocation.photos),
-    selectinload(ProjectBible.props),
-]
-
-
-async def _fetch_bible(project_id, db: AsyncSession):
-    """Fetch bible with all nested relationships eagerly loaded."""
-    result = await db.execute(
-        select(ProjectBible)
-        .where(ProjectBible.project_id == project_id)
-        .options(*_BIBLE_LOAD)
-    )
-    return result.scalar_one_or_none()
-
-
-async def _fetch_brief(project_id, db: AsyncSession):
-    """Fetch the Creative Brief so the composer can inject locale/casting."""
-    result = await db.execute(select(CreativeBrief).where(CreativeBrief.project_id == project_id))
-    return result.scalar_one_or_none()
 
 
 class BrollRequest(BaseModel):

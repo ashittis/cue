@@ -9,6 +9,7 @@ import { BriefWizard, type BriefDraft } from "@/components/brief/BriefWizard";
 interface Props {
   open: boolean;
   onClose: () => void;
+  initialPipeline?: PipelineType;
 }
 
 const PIPELINE_OPTIONS = [
@@ -26,17 +27,33 @@ const PIPELINE_OPTIONS = [
     desc: "Upload raw footage. AI edits it into a polished reel.",
     color: "var(--accent-teal)",
   },
+  {
+    type: "C" as PipelineType,
+    label: "Pipeline C",
+    sub: "Long-form → Shorts",
+    desc: "Drop a long video. AI finds the best moments and auto-edits each into a short.",
+    color: "#F59E0B",
+  },
 ];
 
-export function CreateProjectModal({ open, onClose }: Props) {
+export function CreateProjectModal({ open, onClose, initialPipeline = "B" }: Props) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState("");
-  const [pipeline, setPipeline] = useState<PipelineType>("B");
+  const [pipeline, setPipeline] = useState<PipelineType>(initialPipeline);
   const [videoCount, setVideoCount] = useState(1);
   const [brief, setBrief] = useState<BriefDraft | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Preselect the pipeline the user clicked (e.g. opened from a pipeline card).
+  // Adjust-state-during-render (React's recommended pattern) so a fresh open picks
+  // up the requested pipeline without an effect.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setPipeline(initialPipeline);
+  }
 
   // Reset to step 1 on close so the next open starts fresh.
   function close() {
@@ -65,7 +82,7 @@ export function CreateProjectModal({ open, onClose }: Props) {
       const project = await api.post<{ id: string }>("/api/projects", {
         name: name.trim(),
         pipeline_type: pipeline,
-        video_count: videoCount,
+        video_count: pipeline === "C" ? 1 : videoCount,
         archetype: brief?.archetype,
       });
       // Persist any brief detail the user filled (best-effort — the brief is
@@ -94,7 +111,7 @@ export function CreateProjectModal({ open, onClose }: Props) {
         {step === 1 && (
           <>
             {/* Pipeline selector */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
               {PIPELINE_OPTIONS.map((opt) => (
                 <button
                   key={opt.type}
@@ -118,8 +135,9 @@ export function CreateProjectModal({ open, onClose }: Props) {
               ))}
             </div>
 
-            {/* Name + video count, side by side */}
-            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+            {/* Name + video count. Pipeline C is a single long-form source, so it
+                hides the multi-video picker (clips are discovered, not slotted). */}
+            <div style={{ display: "grid", gridTemplateColumns: pipeline === "C" ? "1fr" : "2fr 1fr", gap: 12 }}>
               <div>
                 <label style={labelStyle}>Project name</label>
                 <input
@@ -130,29 +148,31 @@ export function CreateProjectModal({ open, onClose }: Props) {
                   style={inputStyle}
                 />
               </div>
-              <div>
-                <label style={labelStyle}>Videos</label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {[1, 3, 5, 10].map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => setVideoCount(n)}
-                      style={{
-                        flex: 1,
-                        background: videoCount === n ? "var(--accent-blue)" : "var(--elevated)",
-                        border: `1px solid ${videoCount === n ? "var(--accent-blue)" : "var(--border-subtle)"}`,
-                        borderRadius: 6,
-                        padding: "8px 0",
-                        fontSize: 13,
-                        color: videoCount === n ? "#fff" : "var(--text-body)",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {n}
-                    </button>
-                  ))}
+              {pipeline !== "C" && (
+                <div>
+                  <label style={labelStyle}>Videos</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {[1, 3, 5, 10].map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => setVideoCount(n)}
+                        style={{
+                          flex: 1,
+                          background: videoCount === n ? "var(--accent-blue)" : "var(--elevated)",
+                          border: `1px solid ${videoCount === n ? "var(--accent-blue)" : "var(--border-subtle)"}`,
+                          borderRadius: 6,
+                          padding: "8px 0",
+                          fontSize: 13,
+                          color: videoCount === n ? "#fff" : "var(--text-body)",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
           </>

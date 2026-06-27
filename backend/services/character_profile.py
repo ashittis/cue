@@ -5,7 +5,12 @@ falls back to GPT-4o Vision when OPENAI_API_KEY is set, otherwise returns a stub
 """
 
 import json
+import logging
 import os
+
+from utils.config import settings
+
+logger = logging.getLogger(__name__)
 
 PROFILE_PROMPT = """
 You are analyzing a reference photo of a character for a video campaign.
@@ -35,6 +40,56 @@ STUB_PROFILE = {
     "default_attire": "unknown",
     "forbidden_attire": [],
 }
+
+
+_VOICE_PROMPT = """You are casting the SPEAKING VOICE for a video character. From the
+character's name, description, and market, infer a consistent voice identity that can
+be written into every generation prompt so the voice stays recognizable across clips.
+
+Return ONLY valid JSON:
+{
+  "tone": "string (e.g. warm, authoritative, playful)",
+  "accent": "string (regional/language accent appropriate to the market)",
+  "pitch": "low | medium | high",
+  "pace": "slow | moderate | fast",
+  "characteristics": ["2-4 short vocal traits"]
+}"""
+
+_VOICE_STUB = {"tone": "", "accent": "", "pitch": "medium", "pace": "moderate", "characteristics": []}
+
+
+async def generate_voice_profile(name: str, description: str, locale: str = "") -> dict:
+    """Infer a stable voice identity (text-only LLM, Gemini→GPT→stub). Used to keep
+    a character's voice consistent across Veo dialogue clips (no true cloning)."""
+    import json as _json
+    import asyncio
+    ctx = f"Name: {name}\nDescription: {description or 'n/a'}\nMarket/locale: {locale or 'n/a'}"
+    prompt = f"{_VOICE_PROMPT}\n\n{ctx}"
+
+    if os.getenv("GOOGLE_CLOUD_PROJECT") or settings.GOOGLE_CLOUD_PROJECT:
+        try:
+            from google import genai
+            from google.genai import types
+            client = genai.Client()
+            resp = await asyncio.to_thread(
+                client.models.generate_content,
+                model="gemini-2.5-flash", contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
+            )
+            return _json.loads(resp.text)
+        except Exception as e:
+            logger.warning("[voice_profile] gemini failed: %s", e)
+    if settings.OPENAI_API_KEY:
+        try:
+            from openai import AsyncOpenAI
+            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            resp = await client.chat.completions.create(
+                model="gpt-4o", messages=[{"role": "user", "content": prompt}],
+                response_format={"type": "json_object"}, max_tokens=300)
+            return _json.loads(resp.choices[0].message.content)
+        except Exception as e:
+            logger.warning("[voice_profile] gpt failed: %s", e)
+    return dict(_VOICE_STUB)
 
 
 async def generate_character_profile(photo_path: str) -> dict:

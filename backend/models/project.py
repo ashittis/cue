@@ -42,6 +42,17 @@ class ProjectVideo(Base):
     segments: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     render_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
+    # ── Pipeline C (Sequence) — discovered clips ───────────────────────────────
+    # A Sequence "clip" is a child ProjectVideo whose source_file_path points at
+    # the SAME uploaded long-form file as its parent, with an edl trimmed to the
+    # discovered moment's [start, end]. parent_video_id links it back to the source
+    # video; NULL means this is a source/standalone video (Pipelines A/B unchanged).
+    parent_video_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("project_videos.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # {start, end, title, hook, score, reason, kept, use_case} for discovered clips.
+    clip_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # ── Pipeline B editor (EDL) ────────────────────────────────────────────────
     # The editable multi-track timeline. NULL until the studio first opens (then
     # lazily built from segments + render_spec). Once present it is the single
@@ -84,6 +95,12 @@ class BibleCharacter(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Voice description (tone/accent/pitch/pace) woven identically into every Veo
+    # dialogue prompt to narrow voice drift across clips (Veo has no voice cloning).
+    voice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # "auto" — extracted from the script by cast extraction; "manual" — user-added
+    # or user-edited. Re-extraction never clobbers a manual entity.
+    source: Mapped[str | None] = mapped_column(String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     bible: Mapped["ProjectBible"] = relationship("ProjectBible", back_populates="characters")
@@ -110,6 +127,7 @@ class BibleLocation(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     environment_desc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(10), nullable=True)  # auto | manual
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     bible: Mapped["ProjectBible"] = relationship("ProjectBible", back_populates="locations")
@@ -135,6 +153,7 @@ class BibleProp(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     storage_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(10), nullable=True)  # auto | manual
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     bible: Mapped["ProjectBible"] = relationship("ProjectBible", back_populates="props")
@@ -185,6 +204,88 @@ class EDLVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RenderGeneration(Base):
+    """Append-only history of every clip render so previous generations can be
+    reviewed (the Bible → Generations gallery). Create-only table — picked up by
+    create_all on startup, no migration (mirrors EDLVersion). project_id is stored
+    + indexed so the project-scoped Bible can list all generations in one query."""
+
+    __tablename__ = "render_generations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    video_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("project_videos.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    caption_style: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    output_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="ready")  # ready | error
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class PublishSchedule(Base):
+    """A single scheduled publish of a rendered video to one platform at one time.
+    The durable source of truth for the Intelligence Calendar — the in-process
+    scheduler (services/publish_scheduler.py) re-scans this table every tick and
+    auto-publishes due rows, so schedules survive restarts. Create-only table —
+    picked up by create_all on startup, no migration (mirrors RenderGeneration)."""
+
+    __tablename__ = "publish_schedules"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    video_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("project_videos.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # One of render.PLATFORM_SPECS keys: instagram_reels | tiktok | youtube_shorts | twitter
+    platform: Mapped[str] = mapped_column(String(50), nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    # Lifecycle: scheduled → publishing → published | failed; plus canceled (soft delete)
+    status: Mapped[str] = mapped_column(String(20), default="scheduled", index=True)
+    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hashtags: Mapped[str | None] = mapped_column(Text, nullable=True)
+    published_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PublishMetric(Base):
+    """Append-only post-publish performance snapshot (analytics shell). Created now
+    so the schema is stable for the feedback loop; no collector ingests real metrics
+    this phase — every field stays null until a platform collector lands."""
+
+    __tablename__ = "publish_metrics"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("publish_schedules.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # views / reach / watch_time / completion_rate / likes / comments / shares / saves
+    metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SocialAccount(Base):
+    """A linked social platform account (Settings → Connected accounts). Gates
+    auto-publishing: the scheduler only posts to a platform that has a connected
+    account row here. Real OAuth is deferred (needs business accounts + app
+    review), so connecting stores a handle + a stub token — enough to gate the
+    schedule → publish pipeline on a real connection. One row per platform
+    (unique). Create-only table — picked up by create_all, no migration."""
+
+    __tablename__ = "social_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # One of render.PLATFORM_SPECS keys: instagram_reels | tiktok | youtube_shorts | twitter
+    platform: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
+    handle: Mapped[str] = mapped_column(String(120), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="connected")  # connected | disconnected
+    # Placeholder for real OAuth credentials — a stub token until live adapters land.
+    access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class CreativeBrief(Base):
     """Layer 0 — the Creative Brief. Per-project intent that travels through both
     pipelines and configures them. 1:1 with Project (mirrors ProjectBible).
@@ -210,7 +311,7 @@ class CreativeBrief(Base):
     tone: Mapped[dict | None] = mapped_column(JSON, nullable=True)      # emotional_register, pacing, visual_refs[]
     brand: Mapped[dict | None] = mapped_column(JSON, nullable=True)     # logo, fonts, colours, caption_style, brand_voice, watermark, ai_disclosure
     casting: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # apparent_age, regional_appearance, wardrobe, settings, signage, vehicles, music_genre
-    output: Mapped[dict | None] = mapped_column(JSON, nullable=True)    # aspect_ratios[], num_outputs, duration_target, captions_language, voice
+    output: Mapped[dict | None] = mapped_column(JSON, nullable=True)    # aspect_ratios[], num_outputs, duration_target, captions_language, voice, delivery_mode ("voiceover"|"dialogue")
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

@@ -69,8 +69,13 @@ def _serialize(brief: CreativeBrief) -> dict:
 
 @router.get("/archetypes")
 async def get_archetypes():
-    """The taxonomy that drives the adaptive form and both pipelines."""
-    return {"version": archetypes.ARCHETYPES_VERSION, "archetypes": archetypes.list_archetypes()}
+    """The taxonomy that drives the adaptive form and all pipelines. `sequence_use_cases`
+    is the subset of archetype keys offered for Pipeline C's light use-case picker."""
+    return {
+        "version": archetypes.ARCHETYPES_VERSION,
+        "archetypes": archetypes.list_archetypes(),
+        "sequence_use_cases": archetypes.SEQUENCE_USE_CASES,
+    }
 
 
 # ── Brief CRUD ────────────────────────────────────────────────────────────────
@@ -87,8 +92,8 @@ async def _get_or_create_brief(project_id: uuid.UUID, db: AsyncSession) -> Creat
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Pipeline type seeds the source_mode default (A → generate, B → mine)
-    source_mode = "generate" if project.pipeline_type == "A" else "mine"
+    # Pipeline type seeds the source_mode default (A → generate, C → sequence, B → mine)
+    source_mode = {"A": "generate", "C": "sequence"}.get(project.pipeline_type, "mine")
     brief = CreativeBrief(project_id=project_id, source_mode=source_mode)
     db.add(brief)
     await db.commit()
@@ -150,6 +155,7 @@ async def suggest_defaults(project_id: uuid.UUID, body: DefaultsRequest, db: Asy
             "duration_target": a.get("duration_range", [30, 60])[1],
             "captions_language": None,
             "voice": None,
+            "delivery_mode": "voiceover",  # voiceover narration | on-camera dialogue
         },
         "intake_fields": archetypes.intake_fields(body.archetype, body.source_mode),
         "archetype_profile": {"key": body.archetype, **a},

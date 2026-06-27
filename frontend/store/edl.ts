@@ -30,6 +30,7 @@ interface EdlState {
   // suggestions (opt-in AI enhancements)
   previews: Record<string, string>; // `${segment_index}-${opportunity_index}` → generated_url
   generatingSuggestionId: string | null;
+  brollProgress: { done: number; total: number } | null; // auto-generate batch progress
 
   // region selection (for "Analyse selection")
   selStart: number | null;
@@ -121,6 +122,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
         let msg: {
           type?: string; version?: number; proxy_url?: string;
           segment_index?: number; opportunity_index?: number; generated_url?: string;
+          done?: number; total?: number;
         };
         try { msg = JSON.parse(ev.data); } catch { return; }
         if (msg.type === "proxy_ready" && msg.proxy_url) {
@@ -148,6 +150,11 @@ export const useEdlStore = create<EdlState>((set, get) => {
             nextEdl = { ...edl, suggestions: sugs };
           }
           set({ previews: nextPreviews, edl: nextEdl, generatingSuggestionId: clearGen });
+        } else if (msg.type === "broll_progress") {
+          // Auto-generation batch ran by analysis — show a live count; clear when done.
+          const total = msg.total ?? 0;
+          const done = msg.done ?? 0;
+          set({ brollProgress: total > 0 && done < total ? { done, total } : null });
         } else if (msg.type === "suggestions_updated") {
           void get().refreshSuggestions();
         }
@@ -172,6 +179,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
     zoom: 1,
     previews: {},
     generatingSuggestionId: null,
+    brollProgress: null,
     selStart: null,
     selEnd: null,
     playhead: 0,
@@ -332,7 +340,7 @@ export const useEdlStore = create<EdlState>((set, get) => {
       set({
         videoId: null, edl: null, origin: null, past: [], future: [], dirty: false,
         selectedItemId: null, selectedTransitionId: null, selectedSuggestionId: null, selectedOverlayId: null,
-        previews: {}, generatingSuggestionId: null, selStart: null, selEnd: null,
+        previews: {}, generatingSuggestionId: null, brollProgress: null, selStart: null, selEnd: null,
         playhead: 0, playing: false, proxyUrl: null, proxyVersion: 0, proxyRendering: false,
       });
     },

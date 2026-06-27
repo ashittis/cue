@@ -148,7 +148,10 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
               Bible not available (API offline).
             </div>
           )}
-          {tab === "studio" && activeVideo && (
+          {tab === "studio" && activeVideo && project.pipeline_type === "C" && (
+            <SequencePanelLazy video={activeVideo} onRefresh={load} />
+          )}
+          {tab === "studio" && activeVideo && project.pipeline_type !== "C" && (
             <StudioTab video={activeVideo} onRefresh={load} pipelineType={project.pipeline_type} />
           )}
           {tab === "studio" && !activeVideo && (
@@ -191,6 +194,18 @@ function StudioEditorLazy({ video, onRefresh, pipelineType }: { video: ProjectVi
   }, []);
   if (!Comp) return <LoadingPane text="Loading studio…" />;
   return <Comp video={video} onRefresh={onRefresh} pipelineType={pipelineType} />;
+}
+
+// ── Sequence tab (Pipeline C) ─────────────────────────────────────────────
+// Upload long-form → discover + auto-edit clips → review gallery → open any clip
+// in the studio editor.
+function SequencePanelLazy({ video, onRefresh }: { video: ProjectVideo; onRefresh: () => void }) {
+  const [Comp, setComp] = useState<React.ComponentType<{ video: ProjectVideo; onRefresh: () => void }> | null>(null);
+  useEffect(() => {
+    import("@/components/studio/SequencePanel").then((m) => setComp(() => m.SequencePanel));
+  }, []);
+  if (!Comp) return <LoadingPane text="Loading sequence…" />;
+  return <Comp video={video} onRefresh={onRefresh} />;
 }
 
 // ── Export tab (Phase 9) ──────────────────────────────────────────────────

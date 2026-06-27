@@ -1,10 +1,10 @@
 "use client";
 
-import { SparkleIcon, UploadIcon } from "../layout/icons";
+import { SparkleIcon, UploadIcon, FilmIcon } from "../layout/icons";
 
-export function PipelineCards({ onNew }: { onNew?: () => void }) {
+export function PipelineCards({ onNew }: { onNew?: (pipeline?: "A" | "B" | "C") => void }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
       <PipelineCard
         label="Pipeline A"
         title="Generate from idea"
@@ -12,7 +12,7 @@ export function PipelineCards({ onNew }: { onNew?: () => void }) {
         accent="var(--accent-violet)"
         accentRgb="123,92,240"
         Icon={SparkleIcon}
-        onClick={() => onNew?.()}
+        onClick={() => onNew?.("A")}
       />
       <PipelineCard
         label="Pipeline B"
@@ -21,7 +21,16 @@ export function PipelineCards({ onNew }: { onNew?: () => void }) {
         accent="var(--accent-teal)"
         accentRgb="16,185,129"
         Icon={UploadIcon}
-        onClick={() => onNew?.()}
+        onClick={() => onNew?.("B")}
+      />
+      <PipelineCard
+        label="Pipeline C"
+        title="Sequence to shorts"
+        description="Drop a long podcast or stream — Cue finds the best moments and auto-edits each into a short."
+        accent="#F59E0B"
+        accentRgb="245,158,11"
+        Icon={FilmIcon}
+        onClick={() => onNew?.("C")}
       />
     </div>
   );

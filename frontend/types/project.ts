@@ -1,4 +1,4 @@
-export type PipelineType = "A" | "B";
+export type PipelineType = "A" | "B" | "C";
 export type ProjectStatus = "draft" | "processing" | "ready" | "exported" | "error" | "uploaded" | "transcribing" | "transcribed" | "analysing" | "analysed" | "rendering";
 
 // Returned from GET /projects (list) and POST /projects
@@ -32,6 +32,8 @@ export interface ProjectVideo {
   transcript: Transcript | null;
   segments: Segment[] | null;
   render_spec: RenderSpec | null;
+  // True once an EDL exists (cinematic content opens in the Timeline NLE after render).
+  has_edl?: boolean;
 }
 
 export interface Transcript {
@@ -303,7 +305,7 @@ export type ArchetypeKey =
   | "podcast_clip"
   | "testimonial";
 
-export type SourceMode = "generate" | "mine" | "assemble";
+export type SourceMode = "generate" | "cinematic" | "mine" | "assemble" | "sequence";
 
 export interface ArchetypeProfile {
   key: string;
@@ -327,6 +329,35 @@ export interface ArchetypeProfile {
 export interface ArchetypesResponse {
   version: number;
   archetypes: ArchetypeProfile[];
+  // Subset of archetype keys offered for Pipeline C's light use-case picker.
+  sequence_use_cases?: string[];
+}
+
+// ── Pipeline C (Sequence) — discovered clips ─────────────────────────────────
+// One candidate short auto-discovered + auto-edited from a long-form source. A
+// clip is a child ProjectVideo (id) sharing the source file; open it in the EDL
+// studio to tweak. Times are seconds, relative to the SOURCE video.
+export interface SequenceClip {
+  id: string;
+  parent_video_id: string | null;
+  title: string;
+  hook: string;
+  score: number;
+  reason: string;
+  use_case: string | null;
+  start: number;
+  end: number;
+  duration: number;
+  kept: boolean;
+  status: ProjectStatus;
+  proxy_url: string | null;
+  preview_url: string | null;
+}
+
+export interface SequenceClipsResponse {
+  status: ProjectStatus;
+  source_video_id: string;
+  clips: SequenceClip[];
 }
 
 export interface RepurposeAsset {
@@ -354,6 +385,51 @@ export interface CreativeBrief {
   output: Record<string, unknown>;
   intake_fields?: string[];
   archetype_profile?: ArchetypeProfile;
+}
+
+// ── Intelligence Calendar — publish scheduling ───────────────────────────────
+// Platform keys mirror backend render.PLATFORM_SPECS.
+export type SocialPlatform = "instagram_reels" | "tiktok" | "youtube_shorts" | "twitter";
+export type PublishStatus = "scheduled" | "publishing" | "published" | "failed" | "canceled";
+
+export interface PublishSchedule {
+  id: string;
+  video_id: string;
+  project_id: string;
+  platform: SocialPlatform;
+  scheduled_at: string; // ISO 8601
+  status: PublishStatus;
+  caption: string | null;
+  hashtags: string | null;
+  published_url: string | null;
+  error_message: string | null;
+  attempts: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// A rendered video eligible to be scheduled (calendar's unscheduled rail).
+export interface PublishableVideo {
+  id: string;
+  project_id: string;
+  title: string | null;
+  status: ProjectStatus;
+  preview_url: string | null;
+}
+
+export interface PublishAnalytics {
+  total: number;
+  by_status: Record<string, number>;
+  by_platform: Record<string, number>;
+  upcoming: number;
+  success_rate: number | null;
+  performance: {
+    views: number | null;
+    reach: number | null;
+    watch_time: number | null;
+    completion_rate: number | null;
+    ctr: number | null;
+  };
 }
 
 export interface BibleCharacterPhoto {

@@ -43,6 +43,87 @@ async def _refresh_edl_suggestions(db, video, brief, time_range=None) -> None:
     flag_modified(video, "edl")
 
 
+async def _autogenerate_broll(video_id: uuid.UUID, project_id: uuid.UUID,
+                              seg_indices: list[int] | None = None) -> None:
+    """Pre-generate b-roll previews for the selected/high-value opportunities so the
+    suggestion markers arrive 'ready' (the user still approves to place them on V2).
+
+    Reuses the per-opportunity path (broll._generate_and_store): each item runs
+    Vision QC and broadcasts `broll_ready`, which lights up its marker live. Scope:
+      - seg_indices given  → only those segments (region 'analyse selection')
+      - seg_indices None   → segments the selector kept (render_spec.selection)
+    Idempotent: opportunities that already have a generated_url are skipped, so
+    re-analysis and the manual buttons never double-spend. Capped at AUTO_BROLL_MAX.
+    """
+    if not settings.AUTO_GENERATE_BROLL:
+        return
+
+    from db.database import AsyncSessionLocal
+    from api._bible_loader import fetch_bible, fetch_brief
+    from services.broll_prompt_composer import compose_broll_prompt
+    from api.ws import broadcast
+
+    jobs: list[tuple[int, int, str, list]] = []
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(ProjectVideo).where(ProjectVideo.id == video_id))
+        video = res.scalar_one_or_none()
+        if not video:
+            return
+        segments = list(video.segments or [])
+
+        if seg_indices is not None:
+            scope = [i for i in seg_indices if 0 <= i < len(segments)]
+        else:
+            selected_ids = set(((video.render_spec or {}).get("selection") or {}).get("selected_ids") or [])
+            scope = [i for i, s in enumerate(segments)
+                     if isinstance(s, dict) and (not selected_ids or s.get("id") in selected_ids)]
+        # Highest-value segments first so the cap spends on the best moments.
+        scope.sort(key=lambda i: float(segments[i].get("selection_score", 0) or 0), reverse=True)
+
+        cap = max(0, int(settings.AUTO_BROLL_MAX))
+        bible = await fetch_bible(project_id, db)
+        brief = await fetch_brief(project_id, db)
+
+        for i in scope:
+            for oi, opp in enumerate(segments[i].get("broll_opportunities") or []):
+                if not isinstance(opp, dict) or opp.get("generated_url"):
+                    continue  # idempotent — already generated
+                try:
+                    prompt, refs = await compose_broll_prompt(
+                        segment=segments[i], opportunity=opp, bible=bible, brief=brief)
+                except Exception:
+                    continue
+                jobs.append((i, oi, prompt, refs))
+                if len(jobs) >= cap:
+                    break
+            if len(jobs) >= cap:
+                break
+
+    if not jobs:
+        return
+
+    total = len(jobs)
+    try:
+        await broadcast(str(video_id), {"type": "broll_progress", "done": 0, "total": total})
+    except Exception:
+        pass
+
+    # Sequential generation is rate-limit friendly; _generate_and_store opens its own
+    # session per item, persists generated_url, and broadcasts broll_ready.
+    from api.broll import _generate_and_store
+    for k, (seg_idx, opp_idx, prompt, refs) in enumerate(jobs, start=1):
+        try:
+            await _generate_and_store(video_id, seg_idx, opp_idx, prompt, refs, project_id)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning(
+                "[autogen broll] failed seg=%s opp=%s", seg_idx, opp_idx, exc_info=True)
+        try:
+            await broadcast(str(video_id), {"type": "broll_progress", "done": k, "total": total})
+        except Exception:
+            pass
+
+
 @router.post("/{video_id}")
 async def start_analysis(
     video_id: uuid.UUID,
@@ -100,9 +181,16 @@ async def _run_analysis(video_id: uuid.UUID, archetype_override: str | None = No
             # Auto-infer creator memories from the newly enriched segments
             from services.creator_memory_service import infer_memories_from_video
             await infer_memories_from_video(db, video)
+            project_id = video.project_id
         except Exception:
             video.status = "error"
             await db.commit()
+            return
+
+    # Pre-generate b-roll previews for the kept segments so markers arrive "ready".
+    # Outside the analysis session (status already "analysed" + committed) so the long
+    # generation batch doesn't hold an idle DB connection.
+    await _autogenerate_broll(video_id, project_id, seg_indices=None)
 
 
 class SelectionRequest(BaseModel):
@@ -168,9 +256,14 @@ async def _run_selection_analysis(video_id: uuid.UUID, start: float, end: float,
                 await broadcast(str(video_id), {"type": "suggestions_updated", "range": [start, end]})
             except Exception:
                 pass
+            autogen_pid = video.project_id
         except Exception:
             import logging
             logging.getLogger(__name__).warning("[analyse_selection] failed for %s", video_id, exc_info=True)
+            return
+
+    # Generate previews only for the re-analysed window — outside the session.
+    await _autogenerate_broll(video_id, autogen_pid, seg_indices=in_range)
 
 
 @router.get("/{video_id}/segments")

@@ -24,7 +24,10 @@ from typing import List, Optional, Tuple
 from models.project import ProjectBible
 from services import archetypes
 from services.style_presets import get_preset
-from services.bible_ref_builder import build_character_ref_map, build_location_ref_map
+from services.bible_ref_builder import (
+    build_character_ref_map, build_location_ref_map,
+    ref_map_from_names, location_map_from_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ def _face_authority_block(
     char_name: str,
     profile: dict,
     description: str,
+    reference_attached: bool = False,
 ) -> str:
     lines = [f"[FACE AUTHORITY — {char_name} — PRIORITY 1 — FACE & HAIR ONLY]"]
     desc_parts: List[str] = []
@@ -80,7 +84,12 @@ def _face_authority_block(
         lines.append(", ".join(desc_parts))
     elif description:
         lines.append(description[:200])
-    lines.append("Reference photo attached — match face and hair exactly, do not alter.")
+    # Only claim an attached photo when one is actually fed to the generator —
+    # otherwise the description above IS the authority (canonical-profile mechanism).
+    if reference_attached:
+        lines.append("Reference photo attached — match face and hair exactly, do not alter.")
+    else:
+        lines.append("Keep this exact face and hair consistent across every shot — do not alter.")
     return "\n".join(lines)
 
 
@@ -127,6 +136,8 @@ async def compose_broll_prompt(
     opportunity: dict,
     bible: Optional[ProjectBible],
     brief=None,
+    visible_characters: Optional[List[str]] = None,
+    visible_locations: Optional[List[str]] = None,
 ) -> Tuple[str, List[str]]:
     """
     Build the full 6-layer b-roll prompt for a single opportunity.
@@ -135,6 +146,11 @@ async def compose_broll_prompt(
         segment: Transcript segment — keys: text, type, start, end, score
         opportunity: B-roll opportunity — keys: description, suggested_prompt, visual_notes
         bible: ProjectBible with .characters and .locations loaded (may be None)
+        visible_characters: Explicit per-beat character names. When provided, scope
+            comes from this list (exact match) instead of substring-scanning the
+            prompt text — avoids face leakage for short/common names. Pipeline A
+            passes this from the stored per-beat cast map.
+        visible_locations: Explicit per-beat location names (same rationale).
 
     Returns:
         (prompt_text, reference_image_paths)
@@ -151,13 +167,21 @@ async def compose_broll_prompt(
     reference_image_paths: List[str] = []
     blocks: List[str] = []
 
-    # Build ref maps by scanning combined text
+    # Resolve which characters/locations are in this shot. Prefer an explicit
+    # per-beat list (exact match, no leakage); otherwise substring-scan the text.
     character_ref_map: dict = {}
     location_ref_map: dict = {}
     if bible:
-        combined = f"{opp_prompt} {opp_desc} {seg_text}"
-        character_ref_map = build_character_ref_map(bible, combined)
-        location_ref_map = build_location_ref_map(bible, combined)
+        if visible_characters is not None:
+            character_ref_map = ref_map_from_names(bible, visible_characters)
+        else:
+            combined = f"{opp_prompt} {opp_desc} {seg_text}"
+            character_ref_map = build_character_ref_map(bible, combined)
+        if visible_locations is not None:
+            location_ref_map = location_map_from_names(bible, visible_locations)
+        else:
+            combined = f"{opp_prompt} {opp_desc} {seg_text}"
+            location_ref_map = build_location_ref_map(bible, combined)
 
     # ── Layer 1: VISIBLE scope ────────────────────────────────────────────────
     if character_ref_map:
@@ -187,16 +211,22 @@ async def compose_broll_prompt(
 
     # ── Layer 3: Face Authority (one block per visible character) ─────────────
     if bible and character_ref_map:
+        from utils.config import settings
+        ref_mode_on = (settings.REFERENCE_IMAGE_MODE or "off") != "off"
         char_by_name = {c.name: c for c in (getattr(bible, "characters", []) or [])}
         for char_name, photo_paths in character_ref_map.items():
             char = char_by_name.get(char_name)
+            attached = bool(photo_paths) and ref_mode_on
             if char:
                 blocks.append(
                     _face_authority_block(
-                        char_name, char.profile or {}, char.description or ""
+                        char_name, char.profile or {}, char.description or "",
+                        reference_attached=attached,
                     )
                 )
-                if photo_paths:
+                # Only pass the photo to the generator when ref-conditioning is on;
+                # the text-only path ignores reference_image_paths anyway.
+                if photo_paths and ref_mode_on:
                     reference_image_paths.append(photo_paths[0])
             logger.info(
                 "[broll_composer] Face Authority: %s → %d photo(s)", char_name, len(photo_paths)

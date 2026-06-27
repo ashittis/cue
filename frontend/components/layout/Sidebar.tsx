@@ -8,6 +8,7 @@ import {
   FolderIcon,
   FilmIcon,
   BarChartIcon,
+  CalendarIcon,
   SettingsIcon,
   MoonIcon,
   SunIcon,
@@ -16,6 +17,7 @@ import {
 const NAV = [
   { href: "/dashboard", label: "Home", Icon: HomeIcon },
   { href: "/projects", label: "Projects", Icon: FolderIcon },
+  { href: "/calendar", label: "Calendar", Icon: CalendarIcon },
   { href: "/library", label: "Library", Icon: FilmIcon },
   { href: "/analytics", label: "Analytics", Icon: BarChartIcon },
   { href: "/settings", label: "Settings", Icon: SettingsIcon },
@@ -30,16 +32,16 @@ export function Sidebar() {
       className="fixed top-0 left-0 h-full flex flex-col z-40"
       style={{
         width: 220,
-        backgroundColor: "var(--surface)",
+        backgroundColor: "var(--bg-base)",
         borderRight: "1px solid var(--border-subtle)",
       }}
     >
       {/* Wordmark */}
       <div
         className="flex items-center gap-2 px-3 shrink-0"
-        style={{ height: 48, borderBottom: "1px solid var(--border-subtle)" }}
+        style={{ height: 48, borderBottom: "1px solid var(--border-subtle)", overflow: "visible" }}
       >
-        <img src="/cue-logo.png" alt="Cue" style={{ height: 15, width: "auto", flexShrink: 0 }} />
+        <img src="/cue-logo-trimmed.png" alt="Cue" style={{ height: 18, width: "auto", flexShrink: 0 }} />
         <span
           className="select-none"
           style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.02em", color: "var(--text-primary)", lineHeight: 1 }}
